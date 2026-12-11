@@ -28,7 +28,11 @@ DocuLens is a single-document PDF workspace. It combines extracted text with opt
 
 ## Workflow
 
-<p align="center"><img src="docs/workflow.svg" alt="Static workflow: PDF parsing, optional Gemini vision, chunking and embedding, FAISS + BM25 retrieval, and Groq answer or labelled fallback" width="1200"></p>
+```mermaid
+flowchart LR
+  U[PDF] --> P[Parse + optional Gemini vision] --> C[Chunk + embed] --> I[FAISS + BM25] --> R[Retrieve passages] --> A[Groq / labelled fallback]
+  Q[Question] --> R
+```
 
 ## Local setup
 **Prerequisites:** Python 3.11 (tested) and Node.js 20.19+ or 22.12+.
