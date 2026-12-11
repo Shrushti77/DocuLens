@@ -4,7 +4,7 @@
 
 ![Python 3.11 tested](https://img.shields.io/badge/Python-3.11%20tested-3776AB?logo=python&logoColor=white) ![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688?logo=fastapi&logoColor=white) ![React 19](https://img.shields.io/badge/React-19-149ECA?logo=react&logoColor=white) ![FAISS + BM25](https://img.shields.io/badge/Retrieval-FAISS%20%2B%20BM25-6B5B95)
 
-> These genuine project screenshots are from an earlier browser run. They are historical illustrations, not verification of the latest UI.
+> The landing-page image is a historical capture. The workspace image was supplied for this README update.
 
 <p align="center"><img src="docs/screenshots/01-landing-hero-1440.png" alt="Historical capture of the DocuLens landing page" width="900"></p>
 
@@ -18,7 +18,7 @@ DocuLens is a single-document PDF workspace. It combines extracted text with opt
 - Generate answers with Groq, show retrieved sources, or return a labelled extractive fallback.
 - Bound requests and persist the index using native FAISS and checksummed JSON.
 
-<p align="center"><img src="docs/screenshots/11-answer-1440.png" alt="Historical workspace capture showing a PDF page, retrieved passages, and demo fallback" width="960"><br><sub>PDF viewer and labelled demo fallback — historical capture.</sub></p>
+<p align="center"><img src="docs/screenshots/26-workspace-full-pipeline.png" alt="Full-pipeline workspace capture showing a PDF, question, answer, and page inspector" width="1100"><br><sub>PDF viewer and full-pipeline question answering.</sub></p>
 
 ## Technology
 - **Frontend:** React 19, TypeScript, Vite, Tailwind CSS, PDF.js, Three.js
