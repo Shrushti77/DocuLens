@@ -1,0 +1,51 @@
+# ---- Secrets ---------------------------------------------------------------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# ---- Python ----------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.Python
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ---- Application data (index, uploaded PDF, temp) --------------------------
+data/
+temp_*.pdf
+vectorstore/
+*.faiss
+
+# ---- Node / frontend -------------------------------------------------------
+node_modules/
+*.tsbuildinfo
+frontend/dist/
+frontend/.vite/
+*.local
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ---- Editors / OS ----------------------------------------------------------
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+
+# ---- Test + build artefacts ------------------------------------------------
+docs/screenshots/browser-report.json
+coverage.xml
+samples/*.pdf
