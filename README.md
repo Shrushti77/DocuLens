@@ -6,7 +6,7 @@
 
 > The landing-page image is a historical capture. The workspace image was supplied for this README update.
 
-<p align="center"><img src="docs/screenshots/01-landing-hero-1440.png" alt="Historical capture of the DocuLens landing page" width="900"></p>
+<p align="center"><img src="docs/screenshots/01-landing-hero-1440.png" alt="Historical capture of the DocuLens landing page" width="1200"></p>
 
 DocuLens is a single-document PDF workspace. It combines extracted text with optional page-level visual descriptions and hybrid retrieval to return answers alongside source passages.
 
@@ -18,7 +18,7 @@ DocuLens is a single-document PDF workspace. It combines extracted text with opt
 - Generate answers with Groq, show retrieved sources, or return a labelled extractive fallback.
 - Bound requests and persist the index using native FAISS and checksummed JSON.
 
-<p align="center"><img src="docs/screenshots/26-workspace-full-pipeline.png" alt="Full-pipeline workspace capture showing a PDF, question, answer, and page inspector" width="1100"><br><sub>PDF viewer and full-pipeline question answering.</sub></p>
+<p align="center"><img src="docs/screenshots/26-workspace-full-pipeline.png" alt="Full-pipeline workspace capture showing a PDF, question, answer, and page inspector" width="1200"><br><sub>PDF viewer and full-pipeline question answering.</sub></p>
 
 ## Technology
 - **Frontend:** React 19, TypeScript, Vite, Tailwind CSS, PDF.js, Three.js
@@ -30,7 +30,7 @@ DocuLens is a single-document PDF workspace. It combines extracted text with opt
 
 ```mermaid
 flowchart LR
-  U[PDF] --> P[Parse + optional Gemini vision] --> I[FAISS + BM25] --> R[Retrieve passages] --> A[Groq / labelled fallback]
+  U[PDF] --> P[Parse + optional Gemini vision] --> C[Chunk + embed] --> I[FAISS + BM25] --> R[Retrieve passages] --> A[Groq / labelled fallback]
   Q[Question] --> R
 ```
 
