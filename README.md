@@ -1,7 +1,7 @@
 # DocuLens
 
 <p align="center">
-  <img src="docs/screenshots/01-landing-hero-1440.png" alt="DocuLens landing page" width="100%">
+  <img src="docs/screenshots/27-landing-desktop-after.png" alt="Current DocuLens landing page with a page-linked evidence preview" width="100%">
 </p>
 
 <p align="center"><strong>Make every page searchable. Make every answer traceable.</strong></p>
@@ -29,9 +29,13 @@ DocuLens is a multimodal PDF intelligence workspace for asking grounded question
   <br><sub>Choose a workflow directly from the upload stage.</sub>
 </p>
 
-| Explore | Inspect | Ask |
-|---|---|---|
-| <img src="docs/screenshots/09-workspace-ready-1440.png" alt="Workspace ready" width="100%"> | <img src="docs/screenshots/12-context-panel-1440.png" alt="Context inspector" width="100%"> | <img src="docs/screenshots/11-answer-1440.png" alt="Grounded answer" width="100%"> |
+<p align="center">
+  <img src="docs/screenshots/30-workspace-desktop-after.png" alt="Updated workspace showing Home, Ask, Extract, Compare, and the sample PDF" width="100%">
+</p>
+
+| Compare versions | Extract fields |
+|---|---|
+| <img src="docs/screenshots/31-comparison-desktop-after.png" alt="Page-linked PDF comparison results" width="100%"> | <img src="docs/screenshots/32-extraction-desktop-after.png" alt="Structured extraction review with evidence quotes" width="100%"> |
 
 ## What makes it interesting
 
@@ -39,7 +43,8 @@ DocuLens is a multimodal PDF intelligence workspace for asking grounded question
 - **Hybrid retrieval:** MiniLM embeddings and FAISS semantic search work alongside BM25 keyword retrieval.
 - **Ask:** ask free-form questions and inspect retrieved passages with page citations; Groq-generated answers require `GROQ_API_KEY`.
 - **Extract:** select fields, review and edit candidate values with evidence quotes, then export approved rows as CSV. Without Groq, extraction falls back to a best-effort text scan.
-- **Compare:** compare a second PDF with the primary using searchable text and page references. Scanned/image-only text is not OCRed.
+- **Compare:** compare a second PDF with the primary using searchable text and page references, then export the change list. Scanned/image-only text is not OCRed.
+- **Evidence and research:** open citations in the source PDF, bookmark pages, add browser-local notes and field templates, and export a Markdown research report.
 - **Useful without every API key:** Demo-mode fallbacks are clearly labelled rather than presented as generated model output.
 - **A real PDF workspace:** PDF.js rendering, page navigation, zoom, search, focus mode, and responsive layouts.
 
@@ -47,18 +52,21 @@ DocuLens is a multimodal PDF intelligence workspace for asking grounded question
 
 ```mermaid
 flowchart TD
-    A[PDF upload] --> B[Validation and safe temporary storage]
-    B --> C[LlamaParse text and table extraction]
-    C --> D[Optional Gemini page-level visual analysis]
-    D --> E[Chunking and MiniLM embeddings]
+    A[Primary PDF upload] --> B[Validate and store privately]
+    B --> C[Parse text and tables]
+    C --> D[Optional page-level vision]
+    D --> E[Chunk and embed]
     E --> F[FAISS semantic index]
     E --> G[BM25 keyword index]
-    F --> H[Ensemble retrieval]
+    F --> H[Hybrid retrieval]
     G --> H
-    Q[User question + conversation context] --> H
-    H --> I[Groq answer generation]
-    I --> J[Answer with retrieved page evidence]
-    H --> K[Clearly labelled extractive demo fallback]
+    Q[Ask a question] --> H
+    H --> I[Groq-generated cited answer]
+    H --> J[Labelled offline passages]
+    H --> K[Extract selected fields]
+    K --> L[Review evidence and export CSV]
+    A --> N[Text-layer comparison with page references]
+    V[Optional second PDF] --> N
 ```
 
 ### Technology
