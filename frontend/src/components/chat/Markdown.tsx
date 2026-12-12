@@ -32,22 +32,40 @@ export function Markdown({
   children,
   className,
   compact,
+  onCitationClick,
 }: {
   children: string
   className?: string
   compact?: boolean
+  onCitationClick?: (sourceId: string) => void
 }) {
+  const rendered = children.replace(/\[(S\d+)\]/g, '[$1](doculens-cite:$1)')
   return (
     <div className={cn('prose-doculens', compact && 'compact', className)}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
           pre: ({ children }) => <PreBlock>{children}</PreBlock>,
-          a: ({ children, href }) => (
-            <a href={href} target="_blank" rel="noreferrer noopener">
-              {children}
-            </a>
-          ),
+          a: ({ children, href }) => {
+            if (href?.startsWith('doculens-cite:')) {
+              const sourceId = href.slice('doculens-cite:'.length)
+              return (
+                <button
+                  type="button"
+                  onClick={() => onCitationClick?.(sourceId)}
+                  className="mx-0.5 inline-flex cursor-pointer items-center rounded border border-signal-200 bg-signal-50 px-1 py-0.5 align-baseline font-mono text-[0.72em] font-semibold text-signal-700 hover:border-signal-400 hover:bg-signal-100"
+                  title={`Open evidence ${sourceId}`}
+                >
+                  {children}
+                </button>
+              )
+            }
+            return (
+              <a href={href} target="_blank" rel="noreferrer noopener">
+                {children}
+              </a>
+            )
+          },
           table: ({ children }) => (
             <div className="-mx-1 overflow-x-auto">
               <table>{children}</table>
@@ -55,7 +73,7 @@ export function Markdown({
           ),
         }}
       >
-        {children}
+        {rendered}
       </ReactMarkdown>
     </div>
   )

@@ -1,6 +1,8 @@
 """Convenience launcher: `python run.py` from the project root.
 
-Equivalent to `uvicorn backend.main:app --host 0.0.0.0 --port 8000`.
+Starts the app on the loopback interface by default. Use `HOST` to explicitly choose
+another interface; non-loopback deployments require a trusted HTTPS reverse proxy and
+authentication because the application is designed as a single-user workspace.
 """
 
 import os

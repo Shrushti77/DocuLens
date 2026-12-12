@@ -1,7 +1,7 @@
 """Capture DocuLens screenshots and collect browser console errors.
 
 The suite is split into independent groups, each with its own browser process,
-so a heavy group (Three.js + PDF canvases) cannot starve the next one.
+so heavy PDF-canvas captures cannot starve the next group.
 
 Usage:
     python tests/screenshots.py            # all groups
@@ -26,11 +26,8 @@ SAMPLE = ROOT / "samples" / "doculens-sample-northwind-report.pdf"
 BASE = "http://127.0.0.1:8000"
 OUT.mkdir(parents=True, exist_ok=True)
 
-# WebGL via SwiftShader is only needed where the 3D hero is on screen.
-GL_ARGS = ["--no-sandbox", "--disable-dev-shm-usage", "--use-gl=angle",
-           "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
-# Canvas painting (PDF.js, CSS) still needs a rasteriser, so SwiftShader stays
-# on; we simply keep the JS heap small for the lighter groups.
+# Canvas painting (PDF.js) needs a rasteriser in headless captures; keep the JS
+# heap small for lighter groups. The landing-page evidence preview is HTML/CSS.
 CPU_ARGS = ["--no-sandbox", "--disable-dev-shm-usage",
             "--use-gl=angle", "--use-angle=swiftshader",
             "--enable-unsafe-swiftshader", "--js-flags=--max-old-space-size=384"]
@@ -38,6 +35,12 @@ CPU_ARGS_SAFE = CPU_ARGS
 
 console_errors: list[dict] = []
 page_errors: list[str] = []
+failures: list[str] = []
+
+
+def record_failure(message: str) -> None:
+    failures.append(message)
+    print(f"  ! {message}")
 
 
 def shot(page, name: str, full: bool = False, timeout: int = 25_000) -> bool:
@@ -50,7 +53,7 @@ def shot(page, name: str, full: bool = False, timeout: int = 25_000) -> bool:
             return True
         except Exception as exc:  # noqa: BLE001
             if attempt == 2:
-                print(f"  ! {name} skipped ({type(exc).__name__})")
+                record_failure(f"screenshot {name} failed ({type(exc).__name__})")
                 return False
             page.wait_for_timeout(1500)
     return False
@@ -96,9 +99,8 @@ def settle(page, timeout: int = 60_000) -> None:
             timeout=timeout,
         )
     except Exception as exc:  # noqa: BLE001
-        # Louder than a passing note: an unpainted canvas means a white PDF in
-        # the screenshot, so the capture is retried below.
-        print(f"    (pdf settle timed out: {type(exc).__name__})")
+        # A missing paint is a real browser-test failure, not just a screenshot note.
+        record_failure(f"PDF canvas did not settle ({type(exc).__name__})")
     page.wait_for_timeout(400)
 
 
@@ -111,33 +113,33 @@ def wire(page) -> None:
 
 # --------------------------------------------------------------------------- groups
 def group_landing(p) -> None:
-    print("[landing] 1440 · WebGL")
-    browser = p.chromium.launch(args=GL_ARGS)
-    ctx = browser.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=1.25)
+    print("[landing] 1440 · page-linked evidence preview and workflow index")
+    browser = p.chromium.launch(args=CPU_ARGS)
+    ctx = browser.new_context(
+        viewport={"width": 1440, "height": 900}, device_scale_factor=1.25, reduced_motion="reduce"
+    )
     page = ctx.new_page()
     wire(page)
     page.goto(BASE, wait_until="domcontentloaded")
-    page.wait_for_timeout(3400)
-    shot(page, "01-landing-hero-1440.png")
-    page.locator("#modalities").scroll_into_view_if_needed()
+    page.locator("h1").wait_for(timeout=30_000)
+    page.locator("#workflows").wait_for(timeout=30_000)
+    page.wait_for_timeout(4500)
+    shot(page, "27-landing-desktop-after.png", full=True)
+
+    page.get_by_role("button", name="Switch to dark theme").click()
+    page.wait_for_function("document.documentElement.dataset.theme === 'dark'")
     page.wait_for_timeout(900)
-    shot(page, "02-landing-modalities-1440.png")
-    page.locator("#pipeline").scroll_into_view_if_needed()
-    page.wait_for_timeout(1100)
-    shot(page, "03-pipeline-1440.png")
+    shot(page, "28-landing-dark-after.png", full=True)
+    page.get_by_role("button", name="Switch to light theme").click()
+    page.wait_for_function("document.documentElement.dataset.theme === 'light'")
 
     page.keyboard.press("Control+k")
     page.wait_for_timeout(700)
     shot(page, "04-command-palette.png")
     page.keyboard.press("Escape")
     page.wait_for_timeout(400)
-
-    page.locator("#sample").scroll_into_view_if_needed()
-    page.wait_for_timeout(700)
-    shot(page, "05-landing-sample-1440.png")
-    page.locator("#limits").scroll_into_view_if_needed()
-    page.wait_for_timeout(700)
-    shot(page, "06-landing-limits-1440.png")
+    page.locator("#workflows").scroll_into_view_if_needed()
+    shot(page, "02-landing-workflows-1440.png")
     browser.close()
 
 
@@ -234,7 +236,7 @@ def group_session(p) -> None:
         try:
             fn()
         except Exception as exc:  # noqa: BLE001
-            print(f"  ! step '{label}' failed ({type(exc).__name__})")
+            record_failure(f"step '{label}' failed ({type(exc).__name__})")
 
     def open_workspace():
         page.goto(f"{BASE}/#workspace", wait_until="domcontentloaded")
@@ -295,7 +297,7 @@ def group_dialogs(p) -> None:
         try:
             fn()
         except Exception as exc:  # noqa: BLE001
-            print(f"  ! step '{label}' failed ({type(exc).__name__})")
+            record_failure(f"step '{label}' failed ({type(exc).__name__})")
 
     def focus_mode():
         page.goto(f"{BASE}/#workspace", wait_until="domcontentloaded")
@@ -333,7 +335,7 @@ def group_dialogs(p) -> None:
 
 
 def group_laptop(p) -> None:
-    print("[laptop] 1366 · no WebGL")
+    print("[laptop] 1366 · workspace layout")
     browser = p.chromium.launch(args=CPU_ARGS)
     ctx = browser.new_context(viewport={"width": 1366, "height": 768}, device_scale_factor=1.25)
     page = ctx.new_page()
@@ -349,7 +351,7 @@ def group_laptop(p) -> None:
 
 def group_tablet(p) -> None:
     print("[tablet] 768")
-    browser = p.chromium.launch(args=GL_ARGS)
+    browser = p.chromium.launch(args=CPU_ARGS)
     ctx = browser.new_context(viewport={"width": 768, "height": 1024}, device_scale_factor=1.5)
     page = ctx.new_page()
     wire(page)
@@ -374,7 +376,7 @@ def group_tablet(p) -> None:
 
 def group_mobile(p) -> None:
     print("[mobile] 375")
-    browser = p.chromium.launch(args=GL_ARGS)
+    browser = p.chromium.launch(args=CPU_ARGS)
     ctx = browser.new_context(viewport={"width": 375, "height": 812}, device_scale_factor=2,
                               is_mobile=True, has_touch=True)
     page = ctx.new_page()
@@ -436,25 +438,31 @@ GROUPS = {
 }
 
 
-def main() -> None:
+def main() -> int:
     selected = sys.argv[1:] or list(GROUPS)
     with sync_playwright() as p:
         for name in selected:
             fn = GROUPS.get(name)
             if not fn:
-                print(f"unknown group: {name}")
+                record_failure(f"unknown screenshot group: {name}")
                 continue
             started = time.time()
             try:
                 fn(p)
                 print(f"  ✓ {name} in {time.time() - started:.0f}s")
             except Exception as exc:  # noqa: BLE001
-                print(f"  ✗ {name} failed: {exc}")
+                record_failure(f"group '{name}' failed: {type(exc).__name__}: {exc}")
+
+    for error in console_errors:
+        failures.append(f"browser console error: {error['text']}")
+    for error in page_errors:
+        failures.append(f"browser page error: {error}")
 
     report = {
         "captured_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "console_errors": console_errors,
         "page_errors": page_errors,
+        "failures": failures,
         "files": sorted(f.name for f in OUT.glob("*.png")),
     }
     (OUT / "browser-report.json").write_text(json.dumps(report, indent=2))
@@ -464,7 +472,12 @@ def main() -> None:
     for err in page_errors[:10]:
         print("  !!", err)
     print(f"{len(report['files'])} screenshots in {OUT}")
+    if failures:
+        print(f"{len(failures)} browser test failure(s)")
+        return 1
+    print("browser screenshot tests passed")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

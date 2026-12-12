@@ -1,5 +1,6 @@
 import { motion } from 'framer-motion'
 import {
+  Bookmark,
   CheckCircle2,
   ChevronRight,
   CircleDashed,
@@ -9,16 +10,29 @@ import {
   Info,
   Layers,
   PanelRightClose,
+  StickyNote,
+  Trash2,
   TriangleAlert,
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { cn } from '../../lib/cn'
+import type { DocumentAnnotation } from '../../lib/documentAnnotations'
 import type { Capabilities, DocumentInfo, RetrievedChunk } from '../../lib/types'
 import { useApp } from '../../store/app'
-import { Badge } from '../ui/Button'
+import { toast } from '../../store/toasts'
+import { Badge, Button } from '../ui/Button'
 import { Tooltip } from '../ui/Tooltip'
 
-type Tab = 'structure' | 'context' | 'pipeline'
+type Tab = 'structure' | 'context' | 'notes' | 'pipeline'
+
+type AnnotationActions = {
+  entries: DocumentAnnotation[]
+  storageWarning: string
+  toggleBookmark: (page: number) => boolean
+  addNote: (page: number, text: string) => boolean
+  updateNote: (id: string, text: string) => void
+  remove: (id: string) => void
+}
 
 function StructureTab({
   document: doc,
@@ -100,8 +114,12 @@ function StructureTab({
                         described
                       </span>
                     )}
-                    {page.error === 'rate_limited' && (
-                      <TriangleAlert size={9} className="text-amber-ink" aria-label="Vision rate limited" />
+                    {page.error && (
+                      <TriangleAlert
+                        size={9}
+                        className="text-amber-ink"
+                        aria-label={`Visual analysis ${page.error.replaceAll('_', ' ')}`}
+                      />
                     )}
                   </span>
                   <span className="mt-0.5 flex items-center gap-2 font-mono text-[9px] text-ink-4">
@@ -226,6 +244,123 @@ function ContextTab({ onJump }: { onJump: (page: number) => void }) {
   )
 }
 
+function NotesTab({
+  annotations,
+  currentPage,
+  onJump,
+}: {
+  annotations: AnnotationActions
+  currentPage: number
+  onJump: (page: number) => void
+}) {
+  const [draft, setDraft] = useState('')
+  const entries = annotations.entries
+
+  const saveNote = () => {
+    if (!annotations.addNote(currentPage, draft)) return
+    setDraft('')
+    toast.success('Page note saved', `Your note is attached to page ${currentPage} on this browser.`)
+  }
+
+  const toggleBookmark = () => {
+    const saved = annotations.toggleBookmark(currentPage)
+    toast[saved ? 'success' : 'info'](
+      saved ? 'Page bookmarked' : 'Bookmark removed',
+      `Page ${currentPage} · saved in this browser only.`,
+    )
+  }
+
+  return (
+    <div className="space-y-3 p-3">
+      <section className="rounded-lg border border-rule-1 bg-paper-0 p-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <p className="label-mono">Current page · {currentPage}</p>
+            <p className="mt-1 text-[10.5px] text-ink-4">Save a bookmark or a working note in this browser.</p>
+          </div>
+          <Button size="sm" variant="secondary" onClick={toggleBookmark} leading={<Bookmark size={11} />}>
+            {entries.some((entry) => entry.kind === 'bookmark' && entry.page === currentPage) ? 'Unsave' : 'Bookmark'}
+          </Button>
+        </div>
+        <textarea
+          value={draft}
+          onChange={(event) => setDraft(event.target.value.slice(0, 2_000))}
+          rows={3}
+          maxLength={2_000}
+          placeholder={`Add a note about page ${currentPage}…`}
+          aria-label={`Add a note for page ${currentPage}`}
+          className="mt-3 w-full resize-y rounded-md border border-rule-2 bg-paper-0 px-2.5 py-2 text-[11.5px] leading-relaxed text-ink-1 placeholder:text-ink-4 focus:border-signal-400 focus:outline-none"
+        />
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <span className="font-mono text-[9px] text-ink-4">{draft.length}/2,000</span>
+          <Button size="sm" variant="primary" onClick={saveNote} disabled={!draft.trim()} leading={<StickyNote size={11} />}>
+            Save note
+          </Button>
+        </div>
+      </section>
+
+      <div className="flex items-center justify-between px-0.5">
+        <p className="label-mono">Saved references</p>
+        <span className="font-mono text-[9.5px] text-ink-4">{entries.length}</span>
+      </div>
+      <p className="rounded-md border border-rule-1 bg-paper-0 px-2.5 py-2 text-[10.5px] leading-relaxed text-ink-3">
+        Bookmarks and notes stay in this browser and are not uploaded. They are tied to this indexed PDF version; browser storage is not encrypted.
+      </p>
+      {annotations.storageWarning && (
+        <p role="status" className="rounded-md border border-amber-line bg-amber-soft px-2.5 py-2 text-[10.5px] leading-relaxed text-amber-ink">
+          {annotations.storageWarning}
+        </p>
+      )}
+
+      {entries.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-rule-2 px-4 py-7 text-center">
+          <Bookmark size={17} className="mx-auto text-ink-4" />
+          <p className="mt-2 text-[11.5px] font-medium text-ink-1">No saved references yet</p>
+          <p className="mt-1 text-[10.5px] leading-relaxed text-ink-4">Bookmark pages you want to revisit or keep a note alongside your research.</p>
+        </div>
+      ) : (
+        <ul className="space-y-2">
+          {entries.map((entry) => (
+            <li key={entry.id} className="rounded-md border border-rule-1 bg-paper-0 p-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onJump(entry.page)}
+                  className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 py-1 text-left text-[10.5px] font-medium text-ink-1 hover:bg-paper-2"
+                  aria-label={`Open page ${entry.page}`}
+                >
+                  {entry.kind === 'bookmark' ? <Bookmark size={11} className="shrink-0 text-signal-600" /> : <StickyNote size={11} className="shrink-0 text-diagram-600" />}
+                  <span>Page {entry.page}</span>
+                  <span className="truncate font-normal text-ink-4">· {entry.kind === 'bookmark' ? 'bookmark' : 'note'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => annotations.remove(entry.id)}
+                  className="rounded p-1 text-ink-4 hover:bg-rose-soft hover:text-rose-ink"
+                  aria-label={`Remove ${entry.kind} on page ${entry.page}`}
+                  title="Remove saved reference"
+                >
+                  <Trash2 size={11} />
+                </button>
+              </div>
+              {entry.kind === 'note' && (
+                <textarea
+                  value={entry.text}
+                  onChange={(event) => annotations.updateNote(entry.id, event.target.value)}
+                  rows={Math.min(5, Math.max(2, Math.ceil(entry.text.length / 60)))}
+                  maxLength={2_000}
+                  aria-label={`Edit note for page ${entry.page}`}
+                  className="mt-1.5 w-full resize-y rounded border border-rule-1 bg-paper-1 px-2 py-1.5 text-[10.5px] leading-relaxed text-ink-2 focus:border-signal-300 focus:outline-none"
+                />
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 function PipelineTab({ capabilities }: { capabilities: Capabilities | null }) {
   if (!capabilities) return null
   const rows: Array<{ label: string; value: string; ok?: boolean }> = [
@@ -278,6 +413,7 @@ function PipelineTab({ capabilities }: { capabilities: Capabilities | null }) {
 export function SourcesPanel({
   document: doc,
   capabilities,
+  annotations,
   currentPage,
   onJump,
   onClose,
@@ -285,6 +421,7 @@ export function SourcesPanel({
 }: {
   document: DocumentInfo
   capabilities: Capabilities | null
+  annotations: AnnotationActions
   currentPage: number
   onJump: (page: number) => void
   onClose?: () => void
@@ -300,11 +437,12 @@ export function SourcesPanel({
   const tabs: Array<{ id: Tab; label: string; icon: typeof Layers; badge?: number }> = [
     { id: 'structure', label: 'Document', icon: Layers },
     { id: 'context', label: 'Context', icon: FileText, badge: chunkCount || undefined },
+    { id: 'notes', label: 'Notes', icon: Bookmark, badge: annotations.entries.length || undefined },
     { id: 'pipeline', label: 'Pipeline', icon: Gauge },
   ]
 
   return (
-    <aside className={cn('flex h-full min-h-0 flex-col border-l border-rule-1 bg-paper-1', className)}>
+    <aside style={{ containerType: 'inline-size' }} className={cn('doculens-inspector flex h-full min-h-0 flex-col border-l border-rule-1 bg-paper-1', className)}>
       <header className="flex h-11 shrink-0 items-center gap-1 border-b border-rule-1 px-2">
         <div className="flex min-w-0 flex-1 items-center gap-0.5" role="tablist" aria-label="Inspector sections">
           {tabs.map((t) => {
@@ -314,15 +452,16 @@ export function SourcesPanel({
                 key={t.id}
                 type="button"
                 role="tab"
+                aria-label={t.label}
                 aria-selected={tab === t.id}
                 onClick={() => setTab(t.id)}
                 className={cn(
-                  'flex items-center gap-1.5 rounded px-2 py-1 text-[11.5px] font-medium transition-colors',
+                  'doculens-inspector-tab flex items-center gap-1.5 rounded px-2 py-1 text-[11.5px] font-medium transition-colors',
                   tab === t.id ? 'bg-paper-0 text-ink-0 shadow-raise' : 'text-ink-3 hover:text-ink-0',
                 )}
               >
                 <Icon size={11} />
-                {t.label}
+                <span className="doculens-inspector-tab-label">{t.label}</span>
                 {t.badge ? (
                   <span className="rounded bg-signal-100 px-1 font-mono text-[9px] text-signal-700">{t.badge}</span>
                 ) : null}
@@ -348,6 +487,7 @@ export function SourcesPanel({
         <motion.div key={tab} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.18 }}>
           {tab === 'structure' && <StructureTab document={doc} onJump={onJump} currentPage={currentPage} />}
           {tab === 'context' && <ContextTab onJump={onJump} />}
+          {tab === 'notes' && <NotesTab annotations={annotations} currentPage={currentPage} onJump={onJump} />}
           {tab === 'pipeline' && <PipelineTab capabilities={capabilities} />}
         </motion.div>
       </div>

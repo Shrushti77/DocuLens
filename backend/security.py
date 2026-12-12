@@ -1,9 +1,9 @@
-"""Upload validation and safe temporary-file handling."""
+"""Upload validation and private temporary-file handling."""
 
 from __future__ import annotations
 
+import os
 import tempfile
-import uuid
 from pathlib import Path
 
 try:  # PyMuPDF >= 1.24 also exposes the `fitz` alias
@@ -17,6 +17,7 @@ logger = get_logger("doculens.security")
 
 PDF_MAGIC = b"%PDF-"
 MAX_FILENAME = 120
+COPY_CHUNK_BYTES = 256 * 1024
 
 
 class UploadError(Exception):
@@ -39,32 +40,70 @@ def sanitize_filename(name: str | None) -> str:
     return cleaned
 
 
-def safe_temp_path(original_name: str) -> Path:
-    token = uuid.uuid4().hex
-    return Path(tempfile.gettempdir()) / f"doculens_{token}_{sanitize_filename(original_name)}"
+def safe_temp_path(original_name: str, temp_dir: Path | None = None) -> Path:
+    """Create a unique mode-0600 temp file; the client filename is not stored."""
+    directory = Path(temp_dir) if temp_dir is not None else Path(tempfile.gettempdir())
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, path = tempfile.mkstemp(prefix="doculens_", suffix=".pdf", dir=directory)
+    os.close(fd)
+    return Path(path)
 
 
-def read_upload_to_temp(file_obj, filename: str, max_bytes: int) -> Path:
-    """Stream an UploadFile to a private temp file, enforcing a hard size limit."""
-    path = safe_temp_path(filename)
+def read_upload_to_temp(
+    file_obj,
+    filename: str,
+    max_bytes: int,
+    temp_dir: Path | None = None,
+) -> Path:
+    """Copy an UploadFile to an owner-only temp file, enforcing the file-size limit."""
+    del filename  # Never expose a user's document name in shared temp paths.
+    directory = Path(temp_dir) if temp_dir is not None else Path(tempfile.gettempdir())
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, raw_path = tempfile.mkstemp(prefix="doculens_", suffix=".pdf", dir=directory)
+    path = Path(raw_path)
     written = 0
-    with open(path, "wb") as out:
-        while True:
-            chunk = file_obj.read(1024 * 256)
-            if not chunk:
-                break
-            written += len(chunk)
-            if written > max_bytes:
-                out.close()
-                path.unlink(missing_ok=True)
-                raise UploadError(
-                    f"File exceeds the {max_bytes // (1024 * 1024)} MB limit.", status_code=413
-                )
-            out.write(chunk)
-    if written == 0:
+    try:
+        with os.fdopen(fd, "wb") as out:
+            while True:
+                chunk = file_obj.read(COPY_CHUNK_BYTES)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > max_bytes:
+                    raise UploadError(
+                        f"File exceeds the {max_bytes // (1024 * 1024)} MB limit.", status_code=413
+                    )
+                out.write(chunk)
+            out.flush()
+            if os.name == "posix":
+                os.fchmod(out.fileno(), 0o600)
+        if written == 0:
+            raise UploadError("The uploaded file is empty.")
+        return path
+    except BaseException:
         path.unlink(missing_ok=True)
-        raise UploadError("The uploaded file is empty.")
-    return path
+        raise
+
+
+def copy_file_private(source: Path, destination: Path) -> None:
+    """Atomically copy a file to a private destination (0600 on POSIX)."""
+    destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, raw_temp = tempfile.mkstemp(prefix=f".{destination.name}.", dir=destination.parent)
+    temp_path = Path(raw_temp)
+    try:
+        with open(source, "rb") as src, os.fdopen(fd, "wb") as dst:
+            while chunk := src.read(COPY_CHUNK_BYTES):
+                dst.write(chunk)
+            dst.flush()
+            os.fsync(dst.fileno())
+            if os.name == "posix":
+                os.fchmod(dst.fileno(), 0o600)
+        os.replace(temp_path, destination)
+        if os.name == "posix":
+            destination.chmod(0o600)
+    except BaseException:
+        temp_path.unlink(missing_ok=True)
+        raise
 
 
 def validate_pdf(path: Path, max_pages: int) -> tuple[int, int]:

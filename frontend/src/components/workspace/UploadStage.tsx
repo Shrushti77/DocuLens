@@ -4,16 +4,17 @@ import {
   CheckCircle2,
   FileText,
   FileWarning,
-  Layers,
   ScanLine,
   UploadCloud,
   X,
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useReducedMotion } from '../../hooks/useMedia'
 import { cn } from '../../lib/cn'
 import { useApp } from '../../store/app'
 import { toast } from '../../store/toasts'
 import { Button } from '../ui/Button'
+import { FeatureShowcase, FocusedWorkflowSteps } from './FeatureShowcase'
 import { IngestProgress } from './IngestProgress'
 
 const MAX_MB = 50
@@ -31,7 +32,62 @@ interface LocalError {
   body: string
 }
 
-export function UploadStage() {
+interface UploadStageProps {
+  workflow?: 'compare' | 'extract'
+  onOpenExtraction?: () => void
+  onOpenComparison?: () => void
+}
+
+function UploadIllustration({ dragging, reducedMotion }: { dragging: boolean; reducedMotion: boolean }) {
+  const cardMotion = reducedMotion
+    ? { y: 0, rotateY: -4, rotateX: 1 }
+    : { y: [0, -3, 0], rotateY: [-5, 0, -5], rotateX: [2, 0, 2] }
+  const cardTransition = reducedMotion
+    ? { duration: 0.01 }
+    : { duration: 4.2, repeat: Infinity, ease: 'easeInOut' as const }
+
+  return (
+    <div className="relative mb-2 h-[76px] w-[90px]" aria-hidden="true" data-testid="upload-illustration">
+      <motion.div
+        animate={dragging ? { x: -10, y: 4, rotate: -15, rotateY: -14, z: -14 } : { x: -7, y: 2, rotate: -11, rotateY: -14, z: -14 }}
+        transition={reducedMotion ? { duration: 0.01 } : { type: 'spring', stiffness: 260, damping: 22 }}
+        className="absolute left-[19px] top-[13px] z-0 h-[48px] w-[39px] rounded-md border border-rule-2 bg-paper-2 shadow-raise"
+        style={{ transformPerspective: 440, transformStyle: 'preserve-3d' }}
+      />
+      <motion.div
+        animate={dragging ? { x: 5, y: 3, rotate: 11, rotateY: 12, z: -8 } : { x: 4, y: 1, rotate: 8, rotateY: 12, z: -8 }}
+        transition={reducedMotion ? { duration: 0.01 } : { type: 'spring', stiffness: 260, damping: 22 }}
+        className="absolute left-[34px] top-[9px] z-0 h-[50px] w-[38px] rounded-md border border-rule-2 bg-paper-1 shadow-raise"
+        style={{ transformPerspective: 440, transformStyle: 'preserve-3d' }}
+      />
+      <motion.div
+        initial={false}
+        animate={dragging ? { y: -2, rotateY: 0, rotateX: 0, rotateZ: 0, scale: 1.04 } : { ...cardMotion, rotateZ: 1.5, scale: 1 }}
+        whileHover={reducedMotion || dragging ? undefined : { y: -4, rotateY: 2, rotateZ: 0, scale: 1.04 }}
+        transition={dragging ? (reducedMotion ? { duration: 0.01 } : { type: 'spring', stiffness: 320, damping: 22 }) : cardTransition}
+        style={{ transformPerspective: 560, transformStyle: 'preserve-3d' }}
+        className="absolute left-[22px] top-0 z-10 flex h-[62px] w-[47px] flex-col rounded-lg border border-rule-2 bg-paper-0 p-1.5 shadow-lift"
+        data-testid="upload-document-card"
+      >
+        <span className="flex h-5 w-5 items-center justify-center rounded bg-signal-50 text-signal-600">
+          <FileText size={12} strokeWidth={1.8} />
+        </span>
+        <span className="mt-1.5 block h-1 w-7 rounded-full bg-ink-4/30" />
+        <span className="mt-1 block h-1 w-5 rounded-full bg-ink-4/20" />
+        <span className="mt-1.5 block h-1 w-4 rounded-full bg-diagram-500/55" />
+      </motion.div>
+      <motion.span
+        animate={dragging ? { y: 0, scale: 1.04 } : reducedMotion ? { y: 0, scale: 1 } : { y: [0, -2, 0], scale: 1 }}
+        transition={reducedMotion ? { duration: 0.01 } : { duration: 3.2, repeat: Infinity, ease: 'easeInOut', delay: 0.2 }}
+        className="absolute bottom-0 right-0 z-20 inline-flex items-center gap-1 rounded-full border border-signal-200 bg-paper-0 px-2 py-1 font-mono text-[8px] uppercase tracking-[0.1em] text-signal-700 shadow-raise"
+      >
+        <UploadCloud size={10} /> PDF
+      </motion.span>
+    </div>
+  )
+}
+
+export function UploadStage({ workflow, onOpenExtraction, onOpenComparison }: UploadStageProps = {}) {
   const status = useApp((s) => s.status)
   const upload = useApp((s) => s.upload)
   const uploadProgress = useApp((s) => s.uploadProgress)
@@ -40,6 +96,7 @@ export function UploadStage() {
   const bootError = useApp((s) => s.bootError)
   const capabilities = useApp((s) => s.capabilities)
   const init = useApp((s) => s.init)
+  const reducedMotion = useReducedMotion()
 
   const inputRef = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
@@ -109,9 +166,9 @@ export function UploadStage() {
     <div className="relative mx-auto flex w-full max-w-[880px] flex-col px-4 py-8 sm:px-6 sm:py-12">
       <div className="flex items-center justify-between gap-3">
         <div>
-          <p className="label-mono">Step 01 — Load a document</p>
+          <p className="label-mono">{workflow ? 'Step 01 — Primary document' : 'Step 01 — Load a document'}</p>
           <h1 className="mt-2 font-display text-[30px] leading-[1.05] tracking-[-0.02em] text-ink-0 sm:text-[38px]">
-            Drop a PDF to begin.
+            {workflow === 'compare' ? 'Choose the primary PDF.' : workflow === 'extract' ? 'Choose a PDF to inspect.' : 'Drop a PDF to begin.'}
           </h1>
         </div>
         <div className="hidden items-center gap-1.5 sm:flex">
@@ -136,6 +193,7 @@ export function UploadStage() {
             if (dragDepth.current === 0) setDragging(false)
           }}
           onDrop={onDrop}
+          data-testid="upload-dropzone"
           className={cn(
             'relative overflow-hidden rounded-xl border-2 border-dashed transition-all duration-200',
             dragging
@@ -149,9 +207,10 @@ export function UploadStage() {
             {busy ? (
               <motion.div
                 key="busy"
-                initial={{ opacity: 0 }}
+                initial={reducedMotion ? false : { opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
+                transition={{ duration: reducedMotion ? 0.01 : 0.18 }}
                 className="relative p-5 sm:p-7"
               >
                 <IngestProgress
@@ -160,32 +219,28 @@ export function UploadStage() {
                   stage={processingStage}
                   log={ingestLog}
                   fileName={selected?.name}
+                  reducedMotion={reducedMotion}
                 />
               </motion.div>
             ) : (
               <motion.div
                 key="idle"
-                initial={{ opacity: 0 }}
+                initial={reducedMotion ? false : { opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                className="relative flex flex-col items-center px-5 py-12 text-center sm:py-16"
+                transition={{ duration: reducedMotion ? 0.01 : 0.18 }}
+                className="relative flex flex-col items-center px-5 py-8 text-center sm:py-10"
               >
-                <motion.div
-                  animate={dragging ? { scale: 1.06, rotate: -3 } : { scale: 1, rotate: 0 }}
-                  transition={{ type: 'spring', stiffness: 320, damping: 22 }}
-                  className={cn(
-                    'flex h-14 w-14 items-center justify-center rounded-xl border shadow-raise',
-                    dragging ? 'border-signal-400 bg-white text-signal-600' : 'border-rule-2 bg-paper-1 text-ink-2',
-                  )}
-                >
-                  {dragging ? <Layers size={22} /> : <UploadCloud size={22} />}
-                </motion.div>
-                <p className="mt-4 text-[15px] font-medium text-ink-0">
+                <UploadIllustration dragging={dragging} reducedMotion={reducedMotion} />
+                <p className="mt-1 text-[15px] font-medium text-ink-0">
                   {dragging ? 'Release to index' : 'Drag a PDF here'}
                 </p>
                 <p className="mt-1 max-w-sm text-[12.5px] leading-relaxed text-ink-3">
-                  Text, tables, charts and diagrams are all read. Nothing leaves your machine except the
-                  page images sent to the configured vision model.
+                  {workflow === 'compare'
+                    ? 'This becomes the primary index. Next, choose one comparison PDF; the main document and its index stay unchanged.'
+                    : workflow === 'extract'
+                      ? 'Load the source PDF, then choose fields, review page-cited facts, and export only the rows you approve.'
+                      : 'Text and tables are indexed on the DocuLens server; if vision is enabled, rendered visual pages are sent to the configured provider for chart and diagram descriptions.'}
                 </p>
                 <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
                   <Button variant="primary" onClick={() => inputRef.current?.click()} leading={<UploadCloud size={14} />}>
@@ -214,12 +269,13 @@ export function UploadStage() {
           />
         </div>
 
-        <AnimatePresence>
+        <AnimatePresence initial={!reducedMotion}>
           {(localError || (status === 'error' && bootError)) && (
             <motion.div
-              initial={{ opacity: 0, height: 0 }}
+              initial={reducedMotion ? false : { opacity: 0, height: 0 }}
               animate={{ opacity: 1, height: 'auto' }}
               exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: reducedMotion ? 0.01 : 0.18 }}
               className="overflow-hidden"
             >
               <div className="mt-3 flex items-start gap-3 rounded-lg border border-rose-line bg-rose-soft p-3.5">
@@ -246,7 +302,7 @@ export function UploadStage() {
                   type="button"
                   onClick={() => setLocalError(null)}
                   aria-label="Dismiss error"
-                  className="rounded p-1 text-rose-ink/60 hover:bg-white/60 hover:text-rose-ink"
+                  className="rounded p-1 text-rose-ink/60 hover:bg-paper-0 hover:text-rose-ink"
                 >
                   <X size={13} />
                 </button>
@@ -256,48 +312,63 @@ export function UploadStage() {
         </AnimatePresence>
       </div>
 
-      {/* What happens next — describes the real pipeline, no invented stats */}
-      <div className="mt-8 grid gap-3 sm:grid-cols-3">
-        {[
-          {
-            step: '01',
-            title: 'Text + tables',
-            body: 'LlamaParse returns layout-aware Markdown per page.',
-            on: capabilities?.llamaparse,
-          },
-          {
-            step: '02',
-            title: 'Visual pass',
-            body: 'Visual pages are rendered and described by Gemini.',
-            on: capabilities?.vision,
-          },
-          {
-            step: '03',
-            title: 'Hybrid index',
-            body: 'FAISS + BM25 over 1200/400 chunks, k = 6.',
-            on: true,
-          },
-        ].map((item) => (
-          <div key={item.step} className="rounded-lg border border-rule-1 bg-paper-0 p-3.5">
-            <div className="flex items-center justify-between">
-              <span className="font-mono text-[9.5px] tracking-[0.14em] text-ink-4">{item.step}</span>
-              {item.on ? (
-                <CheckCircle2 size={12} className="text-diagram-500" />
-              ) : (
-                <span className="rounded bg-amber-soft px-1.5 py-0.5 font-mono text-[8.5px] uppercase tracking-[0.08em] text-amber-ink">
-                  fallback
-                </span>
-              )}
-            </div>
-            <p className="mt-2 text-[12.5px] font-medium text-ink-0">{item.title}</p>
-            <p className="mt-0.5 text-[11.5px] leading-relaxed text-ink-3">{item.body}</p>
-          </div>
-        ))}
-      </div>
+      {!busy && workflow && <FocusedWorkflowSteps workflow={workflow} />}
 
-      <p className="mt-6 flex items-center justify-center gap-1.5 text-[11.5px] text-ink-4">
-        Already have an index? <ArrowRight size={11} /> DocuLens restores the last document automatically.
-      </p>
+      {!busy && !workflow && onOpenExtraction && onOpenComparison && (
+        <FeatureShowcase
+          answerConfigured={capabilities?.llm_answers ?? null}
+          onStartAsk={() => inputRef.current?.click()}
+          onOpenExtraction={onOpenExtraction}
+          onOpenComparison={onOpenComparison}
+        />
+      )}
+
+      {!busy && !workflow && (
+        <>
+          {/* What happens next — describes the real pipeline, no invented stats */}
+          <div className="mt-8 grid gap-3 sm:grid-cols-3">
+            {[
+              {
+                step: '01',
+                title: 'Text + tables',
+                body: 'LlamaParse returns layout-aware Markdown per page.',
+                on: capabilities?.llamaparse,
+              },
+              {
+                step: '02',
+                title: 'Visual pass',
+                body: 'Visual pages are rendered and described by Gemini.',
+                on: capabilities?.vision,
+              },
+              {
+                step: '03',
+                title: 'Hybrid index',
+                body: 'FAISS + BM25 over 1200/400 chunks, k = 6.',
+                on: true,
+              },
+            ].map((item) => (
+              <div key={item.step} className="rounded-lg border border-rule-1 bg-paper-0 p-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-[9.5px] tracking-[0.14em] text-ink-4">{item.step}</span>
+                  {item.on ? (
+                    <CheckCircle2 size={12} className="text-diagram-500" />
+                  ) : (
+                    <span className="rounded bg-amber-soft px-1.5 py-0.5 font-mono text-[8.5px] uppercase tracking-[0.08em] text-amber-ink">
+                      fallback
+                    </span>
+                  )}
+                </div>
+                <p className="mt-2 text-[12.5px] font-medium text-ink-0">{item.title}</p>
+                <p className="mt-0.5 text-[11.5px] leading-relaxed text-ink-3">{item.body}</p>
+              </div>
+            ))}
+          </div>
+
+          <p className="mt-6 flex items-center justify-center gap-1.5 text-[11.5px] text-ink-4">
+            Already have an index? <ArrowRight size={11} /> DocuLens restores the last document automatically.
+          </p>
+        </>
+      )}
     </div>
   )
 }

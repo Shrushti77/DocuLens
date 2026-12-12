@@ -1,24 +1,28 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  ArrowLeft,
+  Bookmark,
   Download,
   FileUp,
+  GitCompareArrows,
   Info,
+  TableProperties,
   MessageSquare,
   PanelRight,
   RotateCcw,
   Rows3,
-  Search,
   X,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ResizeHandle, useResizable } from '../../hooks/useResizable'
 import { useHotkeys } from '../../hooks/useKeyboard'
+import { useDialogFocus } from '../../hooks/useDialogFocus'
+import { useDocumentAnnotations } from '../../hooks/useDocumentAnnotations'
 import { useIsDesktop } from '../../hooks/useMedia'
+import type { ColorTheme } from '../../hooks/useTheme'
 import { cn } from '../../lib/cn'
 import { useApp } from '../../store/app'
 import { toast } from '../../store/toasts'
-import { LogoLockup } from '../brand/Logo'
+import { DocuLensMark } from '../brand/Logo'
 import { ChatPanel } from '../chat/ChatPanel'
 import { StatusBar } from '../hud/StatusBar'
 import { Button, Kbd } from '../ui/Button'
@@ -40,22 +44,17 @@ function ResetConfirm({
   onClose: () => void
   onConfirm: () => void
 }) {
-  useEffect(() => {
-    if (!open) return
-    const handler = (event: KeyboardEvent) => event.key === 'Escape' && onClose()
-    window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
-  }, [open, onClose])
+  const dialogRef = useDialogFocus<HTMLDivElement>(open, onClose)
 
   return (
     <AnimatePresence>
       {open && (
-        <div className="fixed inset-0 z-[116] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Confirm reset">
+        <div ref={dialogRef} tabIndex={-1} className="fixed inset-0 z-[116] flex items-center justify-center p-4 outline-none" role="dialog" aria-modal="true" aria-label="Confirm reset">
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="absolute inset-0 bg-ink-0/35 backdrop-blur-[2px]"
+            className="absolute inset-0 bg-overlay/65 backdrop-blur-[2px]"
             onClick={onClose}
           />
           <motion.div
@@ -68,8 +67,8 @@ function ResetConfirm({
             <div className="px-4 pb-1 pt-4">
               <h2 className="text-[14px] font-semibold text-ink-0">Clear this workspace?</h2>
               <p className="mt-1.5 text-[12.5px] leading-relaxed text-ink-2">
-                This deletes the FAISS index, the stored copy of the PDF and the entire conversation
-                from the server. It cannot be undone.
+                This deletes the FAISS index, stored PDF, conversation, and browser-local bookmarks
+                and notes for this version. It cannot be undone.
               </p>
             </div>
             <div className="mt-3 flex justify-end gap-2 border-t border-rule-1 bg-paper-1 px-4 py-3">
@@ -89,11 +88,11 @@ function ResetConfirm({
 
 function DocumentDialog({ open, onClose, fileName }: { open: boolean; onClose: () => void; fileName: string }) {
   return (
-    <Sheet open={open} onClose={onClose} title="Replace document" subtitle="The current index and conversation will be cleared.">
+    <Sheet open={open} onClose={onClose} title="Replace document" subtitle="The current index, conversation, and local page notes will be cleared.">
       <div className="p-4">
         <p className="rounded-lg border border-rule-1 bg-paper-0 p-3 text-[12px] leading-relaxed text-ink-2">
-          Uploading a new PDF replaces <span className="font-mono text-ink-0">{fileName}</span>. DocuLens keeps a
-          single document per session — that is a property of the backend, not a UI limitation.
+          Uploading a new PDF replaces <span className="font-mono text-ink-0">{fileName}</span> as the indexed primary.
+          The Compare tool can hold a second PDF separately without changing this index.
         </p>
         <Button
           className="mt-3 w-full"
@@ -117,12 +116,20 @@ export function Workspace({
   onOpenExport,
   exportOpen,
   setExportOpen,
+  theme,
+  onToggleTheme,
+  onOpenExtraction,
+  onOpenComparison,
 }: {
   onHome: () => void
   onOpenPalette: () => void
   onOpenExport: () => void
+  onOpenExtraction: () => void
+  onOpenComparison: () => void
   exportOpen: boolean
   setExportOpen: (open: boolean) => void
+  theme: ColorTheme
+  onToggleTheme: () => void
 }) {
   const status = useApp((s) => s.status)
   const documentInfo = useApp((s) => s.document)
@@ -130,7 +137,9 @@ export function Workspace({
   const reset = useApp((s) => s.reset)
   const processingStage = useApp((s) => s.processingStage)
   const sourcePage = useApp((s) => s.sourcePage)
+  const sourceQuote = useApp((s) => s.sourceQuote)
   const setSourcePage = useApp((s) => s.setSourcePage)
+  const setSourceCitation = useApp((s) => s.setSourceCitation)
 
   const isDesktop = useIsDesktop()
   const viewerRef = useRef<PdfViewerHandle>(null)
@@ -144,8 +153,14 @@ export function Workspace({
   const [resetOpen, setResetOpen] = useState(false)
   const [replaceOpen, setReplaceOpen] = useState(false)
   const [currentPage, setCurrentPage] = useState(1)
+  const annotations = useDocumentAnnotations(documentInfo)
+  const currentPageBookmarked = annotations.isBookmarked(currentPage)
 
   const hasDoc = Boolean(documentInfo) && status === 'ready'
+
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [documentInfo?.indexed_at])
 
   // The assistant marks a source page -> the viewer navigates there.
   useEffect(() => {
@@ -174,11 +189,27 @@ export function Workspace({
   const jumpToPage = useCallback(
     (page: number) => {
       setSourcePage(page)
+      setCurrentPage(page)
       viewerRef.current?.goToPage(page)
       if (!isDesktop) setMobileTab('document')
     },
     [setSourcePage, isDesktop],
   )
+
+  const navigateToSource = useCallback(
+    (page: number, quote: string | null) => {
+      setSourceCitation(page, quote)
+      setCurrentPage(page)
+      if (isDesktop && sourcePage === page && currentPage !== page) {
+        viewerRef.current?.goToPage(page)
+        if (quote) viewerRef.current?.highlightCitation(page, quote)
+      }
+      if (!isDesktop) setMobileTab('document')
+    },
+    [setSourceCitation, isDesktop, sourcePage, currentPage],
+  )
+
+  const handlePdfPageChange = useCallback((page: number) => setCurrentPage(page), [])
 
   const busy = status === 'uploading' || status === 'processing'
   const showUpload = !hasDoc || busy
@@ -188,17 +219,27 @@ export function Workspace({
       hasDoc && documentInfo ? (
         <div className="flex h-full min-h-0 flex-col">
           <div className="flex h-9 shrink-0 items-center gap-2 border-b border-rule-1 bg-paper-0 px-2.5">
-            <Tooltip label="Back to overview" side="bottom">
+            <span className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-ink-3">{documentInfo.name}</span>
+            <Tooltip label={`${currentPageBookmarked ? 'Remove bookmark from' : 'Bookmark'} page ${currentPage}`} side="bottom">
               <button
                 type="button"
-                onClick={onHome}
-                className="rounded p-1 text-ink-3 transition-colors hover:bg-ink-0/[0.05] hover:text-ink-0"
-                aria-label="Back to overview page"
+                aria-label={`${currentPageBookmarked ? 'Remove bookmark from' : 'Bookmark'} page ${currentPage}`}
+                aria-pressed={currentPageBookmarked}
+                onClick={() => {
+                  const saved = annotations.toggleBookmark(currentPage)
+                  toast[saved ? 'success' : 'info'](
+                    saved ? 'Page bookmarked' : 'Bookmark removed',
+                    `Page ${currentPage} · saved in this browser only.`,
+                  )
+                }}
+                className={cn(
+                  'shrink-0 rounded p-1 transition-colors hover:bg-ink-0/[0.05]',
+                  currentPageBookmarked ? 'text-signal-700' : 'text-ink-3 hover:text-ink-0',
+                )}
               >
-                <ArrowLeft size={13} />
+                <Bookmark size={12} fill={currentPageBookmarked ? 'currentColor' : 'none'} />
               </button>
             </Tooltip>
-            <span className="truncate font-mono text-[10.5px] text-ink-3">{documentInfo.name}</span>
             <span className="ml-auto flex items-center gap-1 font-mono text-[9.5px] uppercase tracking-[0.1em] text-ink-4">
               <Rows3 size={10} /> {documentInfo.pages} pages
             </span>
@@ -207,7 +248,8 @@ export function Workspace({
             ref={viewerRef}
             source="/api/document"
             page={sourcePage}
-            onPageChange={(p) => setCurrentPage(p)}
+            quote={sourceQuote}
+            onPageChange={handlePdfPageChange}
             onDocumentLoaded={(pages) => {
               if (documentInfo && pages !== documentInfo.pages) {
                 toast.warning('Page count mismatch', `The PDF reports ${pages} pages, the index reports ${documentInfo.pages}.`)
@@ -217,7 +259,7 @@ export function Workspace({
           />
         </div>
       ) : null,
-    [hasDoc, documentInfo, onHome, sourcePage],
+    [hasDoc, documentInfo, sourcePage, sourceQuote, currentPage, currentPageBookmarked, annotations.toggleBookmark, handlePdfPageChange],
   )
 
   return (
@@ -228,6 +270,8 @@ export function Workspace({
         capabilities={capabilities}
         progressText={processingStage}
         onOpenPalette={onOpenPalette}
+        theme={theme}
+        onToggleTheme={onToggleTheme}
         onOpenInspector={() => {
           if (isDesktop) setSourcesOpen((v) => !v)
           else setMobileTab('inspector')
@@ -239,38 +283,69 @@ export function Workspace({
         sourcesVisible={sourcesOpen}
       />
 
-      {/* workspace top bar */}
-      {hasDoc && (
-        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-rule-1 bg-paper-1 px-3">
-          <button type="button" onClick={onHome} className="shrink-0" aria-label="DocuLens home">
-            <LogoLockup size={22} />
+      {/* Always-visible navigation: primary tools stay discoverable, even before a PDF is loaded. */}
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-rule-1 bg-paper-1 px-2.5 sm:px-3">
+        <button
+          type="button"
+          onClick={onHome}
+          className="flex shrink-0 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-[11px] font-medium text-ink-2 transition-colors hover:bg-paper-2 hover:text-ink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-signal-400"
+          aria-label="Return to DocuLens home"
+        >
+          <DocuLensMark size={20} />
+          <span>Home</span>
+        </button>
+        <span className="h-4 w-px shrink-0 bg-rule-1" aria-hidden="true" />
+        <nav className="flex min-w-0 items-center gap-0.5" aria-label="Workspace features">
+          <a
+            href="#workspace"
+            aria-current="page"
+            className="inline-flex h-8 items-center gap-1 rounded-md border border-signal-200 bg-signal-50 px-2 text-[10.5px] font-semibold text-signal-700 transition-colors sm:gap-1.5 sm:px-2.5 sm:text-[11.5px]"
+          >
+            <MessageSquare size={12} aria-hidden="true" />
+            Ask
+          </a>
+          <button
+            type="button"
+            onClick={onOpenExtraction}
+            className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-[10.5px] font-medium text-ink-3 transition-colors hover:bg-paper-2 hover:text-ink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-signal-400 sm:gap-1.5 sm:px-2.5 sm:text-[11.5px]"
+          >
+            <TableProperties size={12} aria-hidden="true" />
+            Extract
           </button>
-          <span className="mx-1 hidden h-4 w-px bg-rule-1 sm:block" aria-hidden />
-          <div className="hidden min-w-0 flex-col sm:flex">
-            <span className="truncate text-[12.5px] font-medium leading-tight text-ink-0">
-              {documentInfo?.name}
+          <button
+            type="button"
+            onClick={onOpenComparison}
+            className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-[10.5px] font-medium text-ink-3 transition-colors hover:bg-paper-2 hover:text-ink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-signal-400 sm:gap-1.5 sm:px-2.5 sm:text-[11.5px]"
+          >
+            <GitCompareArrows size={12} aria-hidden="true" />
+            Compare
+          </button>
+        </nav>
+
+        {hasDoc && documentInfo && (
+          <div className="ml-2 hidden min-w-0 flex-1 flex-col border-l border-rule-1 pl-3 lg:flex">
+            <span className="truncate text-[11.5px] font-medium leading-tight text-ink-0" title={documentInfo.name}>
+              {documentInfo.name}
             </span>
             <span className="font-mono text-[9px] uppercase tracking-[0.1em] text-ink-4">
-              {documentInfo?.chunks} chunks · {documentInfo?.visual_pages.length} visual pages ·{' '}
-              {documentInfo?.parser}
+              {documentInfo.chunks} chunks · {documentInfo.visual_pages.length} visual pages · {documentInfo.parser}
             </span>
           </div>
+        )}
 
+        {hasDoc && (
           <div className="ml-auto flex shrink-0 items-center gap-1">
-            <Tooltip label="Command palette" shortcut="⌘K">
-              <button
-                type="button"
-                onClick={onOpenPalette}
-                className="rounded p-1.5 text-ink-3 transition-colors hover:bg-ink-0/[0.05] hover:text-ink-0 sm:hidden"
-                aria-label="Open command palette"
-              >
-                <Search size={14} />
-              </button>
-            </Tooltip>
             <span className="hidden sm:block">
               <Button size="sm" variant="ghost" onClick={() => setReplaceOpen(true)} leading={<FileUp size={13} />}>
                 Replace
               </Button>
+            </span>
+            <span className="md:hidden">
+              <Tooltip label="Export research report">
+                <button type="button" onClick={onOpenExport} aria-label="Export research report" className="rounded p-1.5 text-ink-3 hover:bg-ink-0/[0.05] hover:text-ink-0">
+                  <Download size={14} />
+                </button>
+              </Tooltip>
             </span>
             <span className="hidden md:block">
               <Button size="sm" variant="ghost" onClick={onOpenExport} leading={<Download size={13} />}>
@@ -282,18 +357,18 @@ export function Workspace({
                 Reset
               </Button>
             </span>
-            <div className="ml-0.5 hidden items-center gap-1 xl:flex">
-              <Kbd>⌘K</Kbd>
-            </div>
           </div>
-        </header>
-      )}
+        )}
+      </header>
 
       {/* body */}
       <div className="relative flex min-h-0 flex-1">
         {showUpload ? (
           <div className="min-h-0 flex-1 overflow-y-auto">
-            <UploadStage />
+            <UploadStage
+              onOpenExtraction={onOpenExtraction}
+              onOpenComparison={onOpenComparison}
+            />
           </div>
         ) : isDesktop ? (
           <div className={cn('flex min-h-0 flex-1', focusMode && 'mx-auto max-w-[1080px] border-x border-rule-1')}>
@@ -314,7 +389,7 @@ export function Workspace({
                   style={{ width: chatPane.width }}
                   aria-label="Research assistant"
                 >
-                  <ChatPanel document={documentInfo} />
+                  <ChatPanel document={documentInfo} onNavigateToSource={navigateToSource} />
                 </section>
               </>
             )}
@@ -330,6 +405,7 @@ export function Workspace({
                   <SourcesPanel
                     document={documentInfo}
                     capabilities={capabilities}
+                    annotations={annotations}
                     currentPage={currentPage}
                     onJump={jumpToPage}
                     onClose={() => setSourcesOpen(false)}
@@ -345,7 +421,7 @@ export function Workspace({
               {mobileTab === 'document' && documentPane}
               {mobileTab === 'assistant' && (
                 <div className="h-full">
-                  <ChatPanel document={documentInfo} />
+                  <ChatPanel document={documentInfo} onNavigateToSource={navigateToSource} />
                 </div>
               )}
               {mobileTab === 'inspector' && documentInfo && (
@@ -353,6 +429,7 @@ export function Workspace({
                   <SourcesPanel
                     document={documentInfo}
                     capabilities={capabilities}
+                    annotations={annotations}
                     currentPage={currentPage}
                     onJump={jumpToPage}
                     className="min-h-full border-l-0"
@@ -429,7 +506,7 @@ export function Workspace({
         }}
       />
       <DocumentDialog open={replaceOpen} onClose={() => setReplaceOpen(false)} fileName={documentInfo?.name ?? 'the current document'} />
-      <ExportDialog open={exportOpen} onClose={() => setExportOpen(false)} document={documentInfo} />
+      <ExportDialog open={exportOpen} onClose={() => setExportOpen(false)} document={documentInfo} annotations={annotations.entries} />
     </div>
   )
 }

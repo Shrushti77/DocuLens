@@ -19,7 +19,9 @@ import { cn } from '../../lib/cn'
 import type { Capabilities, DocumentInfo } from '../../lib/types'
 import { useApp, type AppStatus } from '../../store/app'
 import { Kbd } from '../ui/Button'
+import { ThemeToggle } from '../ui/ThemeToggle'
 import { Tooltip } from '../ui/Tooltip'
+import type { ColorTheme } from '../../hooks/useTheme'
 
 interface StatusBarProps {
   status: AppStatus
@@ -27,6 +29,8 @@ interface StatusBarProps {
   capabilities: Capabilities | null
   progressText?: string
   onOpenPalette: () => void
+  theme: ColorTheme
+  onToggleTheme: () => void
   onOpenInspector: () => void
   focusMode: boolean
   onToggleFocus: () => void
@@ -50,6 +54,8 @@ export function StatusBar({
   capabilities,
   progressText,
   onOpenPalette,
+  theme,
+  onToggleTheme,
   onOpenInspector,
   focusMode,
   onToggleFocus,
@@ -99,6 +105,12 @@ export function StatusBar({
       </div>
 
       <div className="ml-auto flex shrink-0 items-center gap-0.5">
+        <ThemeToggle
+          theme={theme}
+          onToggle={onToggleTheme}
+          compact
+          className="h-8 w-8 border-transparent bg-transparent shadow-none hover:border-rule-1 hover:bg-paper-2"
+        />
         {doc && (
           <>
             <button

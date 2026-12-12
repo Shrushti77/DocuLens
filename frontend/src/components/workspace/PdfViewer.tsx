@@ -50,12 +50,14 @@ export interface PdfViewerHandle {
   zoomIn: () => void
   zoomOut: () => void
   search: (term: string) => void
+  highlightCitation: (page: number, quote: string) => void
   clearSearch: () => void
 }
 
 interface PdfViewerProps {
   source: string
   page: number | null
+  quote?: string | null
   onPageChange: (page: number) => void
   onDocumentLoaded?: (pages: number) => void
   className?: string
@@ -64,6 +66,7 @@ interface PdfViewerProps {
 
 interface MatchBox {
   page: number
+  group: number
   left: number
   top: number
   width: number
@@ -74,12 +77,117 @@ const MIN_SCALE = 0.25
 const MAX_SCALE = 4
 const ZOOM_STEPS = [0.5, 0.67, 0.8, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]
 
+function normaliseSearchText(value: string): { text: string; offsets: number[] } {
+  const chars: string[] = []
+  const offsets: number[] = []
+  let sourceOffset = 0
+  let previousSpace = false
+  for (const sourceChar of value) {
+    const normal = sourceChar.normalize('NFKC').toLowerCase()
+    if (/\s/u.test(sourceChar)) {
+      if (chars.length && !previousSpace) {
+        chars.push(' ')
+        offsets.push(sourceOffset)
+      }
+      previousSpace = true
+      sourceOffset += sourceChar.length
+      continue
+    }
+    previousSpace = false
+    for (const char of normal) {
+      if (/\s/u.test(char)) {
+        if (chars.length && !previousSpace) {
+          chars.push(' ')
+          offsets.push(sourceOffset)
+        }
+        previousSpace = true
+      } else {
+        chars.push(char)
+        offsets.push(sourceOffset)
+      }
+    }
+    sourceOffset += sourceChar.length
+  }
+  while (chars.at(-1) === ' ') {
+    chars.pop()
+    offsets.pop()
+  }
+  return { text: chars.join(''), offsets }
+}
+
+function matchTextItems(
+  pageNumber: number,
+  viewport: { width: number; height: number },
+  items: Array<{ str?: string; transform?: number[]; width?: number; height?: number; hasEOL?: boolean }>,
+  term: string,
+  firstGroup: number,
+): { boxes: MatchBox[]; groupCount: number } {
+  const parts: Array<{ item: typeof items[number]; start: number; end: number }> = []
+  const owners: number[] = []
+  let source = ''
+  for (const item of items) {
+    if (!item.str || !item.transform) continue
+    if (source && !/\s$/.test(source)) {
+      source += ' '
+      owners.push(-1)
+    }
+    const start = source.length
+    source += item.str
+    for (let index = 0; index < item.str.length; index += 1) owners.push(parts.length)
+    const end = source.length
+    parts.push({ item, start, end })
+    source += item.hasEOL ? '\n' : ' '
+    owners.push(-1)
+  }
+
+  const haystack = normaliseSearchText(source)
+  const needle = normaliseSearchText(term.trim()).text.trim()
+  if (!needle) return { boxes: [], groupCount: 0 }
+  const boxes: MatchBox[] = []
+  let from = 0
+  let group = firstGroup
+  while (from < haystack.text.length) {
+    const found = haystack.text.indexOf(needle, from)
+    if (found < 0) break
+    const sourceStart = haystack.offsets[found]
+    const sourceEnd = haystack.offsets[found + needle.length - 1]
+    const itemIndexes = new Set<number>()
+    for (let position = sourceStart; position <= sourceEnd; position += 1) {
+      const owner = owners[position]
+      if (owner >= 0) itemIndexes.add(owner)
+    }
+    let added = false
+    for (const itemIndex of itemIndexes) {
+      const item = parts[itemIndex]?.item
+      const transform = item?.transform
+      if (!item || !transform) continue
+      const e = transform[4]
+      const f = transform[5]
+      const height = item.height || Math.sqrt(transform[1] * transform[1] + transform[3] * transform[3]) || 10
+      boxes.push({
+        page: pageNumber,
+        group,
+        left: (e / viewport.width) * 100,
+        top: ((viewport.height - f - height) / viewport.height) * 100,
+        width: Math.max(1, ((item.width || 40) / viewport.width) * 100),
+        height: Math.max(1, (height / viewport.height) * 100),
+      })
+      added = true
+    }
+    if (added) group += 1
+    from = found + Math.max(1, needle.length)
+  }
+  return { boxes, groupCount: group - firstGroup }
+}
+
 function PageCanvas({
   pdf,
   pageNumber,
   scale,
   highlight,
+  activeGroup,
   containerWidth,
+  containerHeight,
   fit,
   onVisible,
   register,
@@ -88,7 +196,9 @@ function PageCanvas({
   pageNumber: number
   scale: number
   highlight: MatchBox[]
+  activeGroup: number | null
   containerWidth: number
+  containerHeight: number
   fit: 'free' | 'width' | 'page'
   onVisible: (page: number) => void
   register: (page: number, node: HTMLDivElement | null) => void
@@ -116,6 +226,18 @@ function PageCanvas({
           if (entry.isIntersecting) {
             setVisible(true)
             onVisible(pageNumber)
+          } else {
+            setVisible(false)
+            setRendered(false)
+            lastKeyRef.current = ''
+            activeKeyRef.current = ''
+            renderTaskRef.current?.cancel()
+            // Release the large backing store when a page leaves the buffered
+            // viewport; its aspect-ratio placeholder preserves scroll geometry.
+            if (canvasRef.current) {
+              canvasRef.current.width = 0
+              canvasRef.current.height = 0
+            }
           }
         })
       },
@@ -140,15 +262,30 @@ function PageCanvas({
         ])
       }
       if (cancelled) return
-      const page: PDFPageProxy = await pdf.getPage(pageNumber)
+      let page: PDFPageProxy
+      try {
+        page = await pdf.getPage(pageNumber)
+      } catch (error) {
+        // Closing a viewer can destroy PDF.js's transport before this passive
+        // effect has cleaned up, so the cancellation flag may not have flipped
+        // yet. Ignore that specific teardown; report genuine page-read errors.
+        const message = error instanceof Error ? error.message : String(error)
+        if (!cancelled && !/transport destroyed/i.test(message)) {
+          console.error('PDF page load failed', error)
+        }
+        return
+      }
       if (cancelled) return
       const base = page.getViewport({ scale: 1 })
       const usableWidth = containerWidth > 0 ? containerWidth : 640
+      const usableHeight = containerHeight > 0 ? containerHeight : 720
+      const widthScale = (usableWidth - 40) / base.width
+      const pageScale = Math.min(widthScale, (usableHeight - 32) / base.height)
       const effectiveScale =
-        fit === 'width' && usableWidth > 0
-          ? Math.max(MIN_SCALE, Math.min(MAX_SCALE, (usableWidth - 40) / base.width))
+        fit === 'width'
+          ? Math.max(MIN_SCALE, Math.min(MAX_SCALE, widthScale))
           : fit === 'page'
-            ? Math.max(MIN_SCALE, Math.min(MAX_SCALE, (usableWidth - 40) / base.width))
+            ? Math.max(MIN_SCALE, Math.min(MAX_SCALE, pageScale))
             : scale
 
       const viewport = page.getViewport({ scale: effectiveScale })
@@ -217,7 +354,7 @@ function PageCanvas({
       activeKeyRef.current = ''
       renderTaskRef.current?.cancel()
     }
-  }, [pdf, pageNumber, scale, visible, containerWidth, fit, rendered])
+  }, [pdf, pageNumber, scale, visible, containerWidth, containerHeight, fit, rendered])
 
   return (
     <div
@@ -233,7 +370,7 @@ function PageCanvas({
         maxWidth: '100%',
         // Reserve space before rendering to avoid scroll jumps.
         minHeight: dims ? undefined : 640,
-        aspectRatio: dims ? undefined : '1 / 1.414',
+        aspectRatio: dims ? `${dims.w} / ${dims.h}` : '1 / 1.414',
       }}
     >
       <div
@@ -252,7 +389,12 @@ function PageCanvas({
         {highlight.map((box, index) => (
           <span
             key={index}
-            className="pointer-events-none absolute rounded-[2px] bg-amber-line/55 ring-1 ring-amber-ink/40 mix-blend-multiply"
+            className={cn(
+              'pointer-events-none absolute rounded-[2px] mix-blend-multiply',
+              box.group === activeGroup
+                ? 'bg-amber-ink/35 ring-2 ring-amber-ink/80'
+                : 'bg-amber-line/45 ring-1 ring-amber-ink/30',
+            )}
             style={{
               left: `${box.left}%`,
               top: `${box.top}%`,
@@ -261,7 +403,7 @@ function PageCanvas({
             }}
           />
         ))}
-        <span className="pointer-events-none absolute bottom-1.5 right-2 rounded bg-ink-0/55 px-1.5 py-0.5 font-mono text-[9px] text-white/90">
+        <span className="pointer-events-none absolute bottom-1.5 right-2 rounded bg-black/65 px-1.5 py-0.5 font-mono text-[9px] text-white/90">
           {pageNumber}
         </span>
       </div>
@@ -270,13 +412,14 @@ function PageCanvas({
 }
 
 export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function PdfViewer(
-  { source, page, onPageChange, onDocumentLoaded, className, compact }, ref,
+  { source, page, quote, onPageChange, onDocumentLoaded, className, compact }, ref,
 ) {
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [scale, setScale] = useState(1)
   const [fit, setFit] = useState<'free' | 'width' | 'page'>('width')
   const [containerWidth, setContainerWidth] = useState(0)
+  const [containerHeight, setContainerHeight] = useState(0)
   const [currentPage, setCurrentPage] = useState(1)
   const [matches, setMatches] = useState<MatchBox[]>([])
   const [matchIndex, setMatchIndex] = useState(0)
@@ -288,12 +431,24 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const scrollRef = useRef<HTMLDivElement>(null)
   const pageNodes = useRef(new Map<number, HTMLDivElement>())
   const searchRef = useRef<HTMLInputElement>(null)
-  const ignorePageProp = useRef(false)
+  const currentPageRef = useRef(1)
+  const lastCitationQuote = useRef<string | null>(null)
+  const lastSearchTerm = useRef('')
+  const searchRequest = useRef(0)
 
   // ---- load document -----------------------------------------------------
   useEffect(() => {
     let cancelled = false
     const task = pdfjs.getDocument({ url: source, withCredentials: false })
+    searchRequest.current += 1
+    lastSearchTerm.current = ''
+    lastCitationQuote.current = null
+    setMatches([])
+    setMatchIndex(0)
+    setSearchTerm('')
+    setSearching(false)
+    currentPageRef.current = 1
+    setCurrentPage(1)
     setError(null)
     setPdf(null)
 
@@ -320,12 +475,15 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     if (!node) return
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) {
-        const rounded = Math.round(entry.contentRect.width)
-        setContainerWidth((prev) => (Math.abs(prev - rounded) >= 2 ? rounded : prev))
+        const width = Math.round(entry.contentRect.width)
+        const height = Math.round(entry.contentRect.height)
+        setContainerWidth((prev) => (Math.abs(prev - width) >= 2 ? width : prev))
+        setContainerHeight((prev) => (Math.abs(prev - height) >= 2 ? height : prev))
       }
     })
     observer.observe(node)
     setContainerWidth(Math.round(node.clientWidth))
+    setContainerHeight(Math.round(node.clientHeight))
     return () => observer.disconnect()
   }, [])
 
@@ -340,34 +498,43 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     if (!node || !container) return
     const top = node.offsetTop - 16
     container.scrollTo({ top, behavior })
+    currentPageRef.current = target
     setCurrentPage(target)
-  }, [])
+    onPageChange(target)
+  }, [onPageChange])
 
-  // Controlled page changes coming from outside (e.g. a citation click)
+  // Controlled page changes coming from outside (e.g. a citation click).
+  // Compare against the local page ref so parent updates caused by ordinary
+  // scrolling do not snap the viewer back to the top of the same page.
   useEffect(() => {
     if (!page || !pdf) return
     const target = Math.min(Math.max(1, page), pdf.numPages)
-    if (ignorePageProp.current) {
-      ignorePageProp.current = false
-      return
-    }
+    if (target === currentPageRef.current) return
     scrollToPage(target, 'smooth')
   }, [page, pdf, scrollToPage])
 
   const handleVisible = useCallback(
     (pageNumber: number) => {
-      // Track the page closest to the top of the viewport.
       const container = scrollRef.current
       if (!container) return
-      if (pageNumber === currentPage) return
-      setCurrentPage((previous) => {
-        if (pageNumber > previous + 1 || pageNumber < previous - 1) return previous
-        ignorePageProp.current = true
-        onPageChange(pageNumber)
-        return pageNumber
+      const bounds = container.getBoundingClientRect()
+      let activePage = pageNumber
+      let nearestDistance = Number.POSITIVE_INFINITY
+      pageNodes.current.forEach((node, candidate) => {
+        const rect = node.getBoundingClientRect()
+        if (rect.bottom <= bounds.top || rect.top >= bounds.bottom) return
+        const distance = Math.abs(rect.top - bounds.top - 16)
+        if (distance < nearestDistance) {
+          activePage = candidate
+          nearestDistance = distance
+        }
       })
+      if (activePage === currentPageRef.current) return
+      currentPageRef.current = activePage
+      setCurrentPage(activePage)
+      onPageChange(activePage)
     },
-    [currentPage, onPageChange],
+    [onPageChange],
   )
 
   // ---- zoom helpers ------------------------------------------------------
@@ -393,64 +560,113 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
 
   // ---- search ------------------------------------------------------------
   const runSearch = useCallback(
-    async (term: string) => {
-      if (!pdf || !term.trim()) {
+    async (term: string, targetPage?: number, announce = true) => {
+      const query = term.trim()
+      if (!pdf || !query) {
+        searchRequest.current += 1
+        lastSearchTerm.current = ''
         setMatches([])
+        setMatchIndex(0)
+        setSearching(false)
         return
       }
+      const requestId = ++searchRequest.current
+      lastSearchTerm.current = normaliseSearchText(query).text
+      setMatches([])
+      setMatchIndex(0)
       setSearching(true)
       const found: MatchBox[] = []
-      const needle = term.trim().toLowerCase()
+      let nextGroup = 0
+      const pages = targetPage
+        ? [Math.min(Math.max(1, targetPage), pdf.numPages)]
+        : Array.from({ length: pdf.numPages }, (_, index) => index + 1)
       try {
-        for (let p = 1; p <= pdf.numPages; p += 1) {
-          const pdfPage = await pdf.getPage(p)
+        for (const pageNumber of pages) {
+          const pdfPage = await pdf.getPage(pageNumber)
+          if (requestId !== searchRequest.current) return
           const viewport = pdfPage.getViewport({ scale: 1 })
           const content = await pdfPage.getTextContent()
-          for (const item of content.items) {
-            const textItem = item as { str?: string; transform?: number[]; width?: number; height?: number }
-            if (!textItem.str || !textItem.transform) continue
-            if (!textItem.str.toLowerCase().includes(needle)) continue
-            const transform = textItem.transform
-            const e = transform[4]
-            const f = transform[5]
-            const height = textItem.height || Math.sqrt(transform[1] * transform[1] + transform[3] * transform[3]) || 10
-            found.push({
-              page: p,
-              left: ((e / viewport.width) * 100),
-              top: (((viewport.height - f - height) / viewport.height) * 100),
-              width: Math.max(2, ((textItem.width || 40) / viewport.width) * 100),
-              height: Math.max(1.2, (height / viewport.height) * 100),
-            })
-          }
-          // Guard: text content of very large PDFs can be slow; stop early.
-          if (found.length > 400) break
+          if (requestId !== searchRequest.current) return
+          const result = matchTextItems(
+            pageNumber,
+            viewport,
+            content.items as Array<{ str?: string; transform?: number[]; width?: number; height?: number; hasEOL?: boolean }>,
+            query,
+            nextGroup,
+          )
+          found.push(...result.boxes)
+          nextGroup += result.groupCount
+          // Bound work for unusually repetitive or very long text layers.
+          if (found.length > 800) break
         }
+        if (requestId !== searchRequest.current) return
         setMatches(found)
         setMatchIndex(0)
+        const groups = [...new Set(found.map((match) => match.group))]
         if (found.length) {
-          scrollToPage(found[0].page)
-          toast.info(`${found.length} matches found`, `First match on page ${found[0].page}.`)
+          const first = found.find((match) => match.group === groups[0])!
+          scrollToPage(first.page)
+          if (announce) {
+            toast.info(`${groups.length} matches found`, `First match on page ${first.page}.`)
+          }
+        } else if (announce) {
+          toast.info('No matches', `“${query}” does not appear in the document text layer.`)
         } else {
-          toast.info('No matches', `“${term}” does not appear in the document text layer.`)
+          toast.warning('Text highlight unavailable', 'The page opened, but this quote was not found in the PDF text layer.')
         }
       } catch (err) {
-        toast.error('Search failed', err instanceof Error ? err.message : 'Unknown error')
+        if (requestId === searchRequest.current) {
+          toast.error('Search failed', err instanceof Error ? err.message : 'Unknown error')
+        }
       } finally {
-        setSearching(false)
+        if (requestId === searchRequest.current) setSearching(false)
       }
     },
     [pdf, scrollToPage],
   )
 
+  // The citation quote is controlled as a prop as well as exposed imperatively:
+  // this lets a mobile tab mount the viewer first, then highlight after PDF.js loads.
+  useEffect(() => {
+    if (!pdf) return
+    if (!quote) {
+      if (lastCitationQuote.current) {
+        searchRequest.current += 1
+        lastSearchTerm.current = ''
+        setMatches([])
+        setMatchIndex(0)
+        setSearching(false)
+      }
+      lastCitationQuote.current = null
+      return
+    }
+    lastCitationQuote.current = quote
+    if (!page) return
+    setSearchTerm(quote)
+    void runSearch(quote, page, false)
+  }, [pdf, page, quote, runSearch])
+
   const stepMatch = useCallback(
     (direction: 1 | -1) => {
-      if (!matches.length) return
-      const next = (matchIndex + direction + matches.length) % matches.length
+      const groups = [...new Set(matches.map((match) => match.group))]
+      if (!groups.length) return
+      const next = (matchIndex + direction + groups.length) % groups.length
       setMatchIndex(next)
-      scrollToPage(matches[next].page)
+      const selected = matches.find((match) => match.group === groups[next])
+      if (selected) scrollToPage(selected.page)
     },
     [matches, matchIndex, scrollToPage],
   )
+
+  const clearSearch = useCallback(() => {
+    searchRequest.current += 1
+    lastSearchTerm.current = ''
+    setMatches([])
+    setMatchIndex(0)
+    setSearchTerm('')
+    setSearching(false)
+    setSearchOpen(false)
+  }, [])
 
   // ---- imperative API ----------------------------------------------------
   useImperativeHandle(
@@ -466,13 +682,13 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
         setSearchOpen(true)
         void runSearch(term)
       },
-      clearSearch: () => {
-        setMatches([])
-        setSearchTerm('')
-        setSearchOpen(false)
+      highlightCitation: (targetPage: number, quote: string) => {
+        setSearchTerm(quote)
+        void runSearch(quote, targetPage, false)
       },
+      clearSearch,
     }),
-    [scrollToPage, fitWidth, fitPage, zoomBy, runSearch],
+    [scrollToPage, fitWidth, fitPage, zoomBy, runSearch, clearSearch],
   )
 
   // ---- fullscreen --------------------------------------------------------
@@ -494,6 +710,14 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
 
   // ---- keyboard ----------------------------------------------------------
   const onKeyDown = (event: React.KeyboardEvent) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+      event.preventDefault()
+      setSearchOpen(true)
+      window.setTimeout(() => searchRef.current?.focus(), 30)
+      return
+    }
+    const target = event.target as HTMLElement | null
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
     if (event.key === 'ArrowRight' || event.key === 'PageDown') {
       event.preventDefault()
       if (matches.length) stepMatch(1)
@@ -506,14 +730,13 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     }
     if (event.key === '+' || event.key === '=') zoomBy(1)
     if (event.key === '-') zoomBy(-1)
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
-      event.preventDefault()
-      setSearchOpen(true)
-      window.setTimeout(() => searchRef.current?.focus(), 30)
-    }
   }
 
-  const highlightFor = (pageNumber: number) => matches.filter((m) => m.page === pageNumber)
+  const matchGroups = useMemo(() => [...new Set(matches.map((match) => match.group))], [matches])
+  const activeGroup = matchGroups[matchIndex] ?? null
+  const activeMatchPage = matches.find((match) => match.group === activeGroup)?.page
+  const highlightFor = (pageNumber: number) => matches.filter((match) => match.page === pageNumber)
+  const matchCount = matchGroups.length
 
   return (
     <div
@@ -670,8 +893,14 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 e.preventDefault()
-                if (matches.length && searchTerm === searchTerm) stepMatch(e.shiftKey ? -1 : 1)
-                else void runSearch(searchTerm)
+                const query = normaliseSearchText(searchTerm.trim()).text
+                if (!query) {
+                  clearSearch()
+                } else if (matches.length && query === lastSearchTerm.current) {
+                  stepMatch(e.shiftKey ? -1 : 1)
+                } else {
+                  void runSearch(searchTerm)
+                }
               }
               if (e.key === 'Escape') setSearchOpen(false)
             }}
@@ -679,8 +908,8 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
             className="min-w-0 flex-1 bg-transparent text-[12px] text-ink-0 placeholder:text-ink-4 focus:outline-none"
             aria-label="Search in document"
           />
-          <span className="font-mono text-[10px] text-ink-4">
-            {searching ? 'scanning…' : matches.length ? `${matchIndex + 1}/${matches.length}` : '0/0'}
+          <span aria-live="polite" aria-atomic="true" className="whitespace-nowrap font-mono text-[10px] text-ink-4">
+            {searching ? 'scanning…' : matchCount ? `${matchIndex + 1}/${matchCount} · p.${activeMatchPage}` : lastSearchTerm.current ? '0/0' : '—'}
           </span>
           <button
             type="button"
@@ -709,7 +938,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
           </button>
           <button
             type="button"
-            onClick={() => { setMatches([]); setSearchTerm(''); setSearchOpen(false) }}
+            onClick={clearSearch}
             className="rounded p-1 text-ink-3 hover:bg-ink-0/[0.05]"
             aria-label="Close search"
           >
@@ -753,7 +982,9 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
                 pageNumber={pageNumber}
                 scale={effectiveScale}
                 highlight={highlightFor(pageNumber)}
+                activeGroup={activeGroup}
                 containerWidth={containerWidth}
+                containerHeight={containerHeight}
                 fit={fit}
                 onVisible={handleVisible}
                 register={register}
@@ -770,7 +1001,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
         <div className="flex h-6 shrink-0 items-center justify-between border-t border-rule-1 bg-paper-0 px-3 font-mono text-[9.5px] uppercase tracking-[0.1em] text-ink-4">
           <span>pdf.js · actual page render</span>
           <span>
-            {matches.length ? `${matches.length} text matches` : `page ${currentPage} of ${pdf?.numPages ?? '—'}`}
+            {matchCount ? `${matchCount} text matches` : `page ${currentPage} of ${pdf?.numPages ?? '—'}`}
           </span>
         </div>
       )}

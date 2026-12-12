@@ -49,3 +49,6 @@ Thumbs.db
 docs/screenshots/browser-report.json
 coverage.xml
 samples/*.pdf
+
+# Personal interview preparation; keep the local copy out of Git.
+docs/DocuLens_Interview_Guide.pdf

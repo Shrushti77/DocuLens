@@ -1,111 +1,125 @@
-# Test report — DocuLens
+# Test report — DocuLens redesign and feature verification
 
-Executed on the delivered build. Everything below was actually run; where a check could not be
-run, it is listed under [Not tested](#not-tested) together with the reason.
+Verification of the current worktree on 2026-12-11. No provider credentials or paid API calls
+were used. Browser smoke tests used the bundled sample PDF, the real FastAPI routes, and a
+**temporary test-only deterministic embedding implementation**; production source and embedding
+configuration were not changed for that test.
 
-Environment: Linux container, Python 3.13, Node 22, 2 GB RAM, no API keys configured
-(`LLAMA_CLOUD_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY` absent), so the app ran in its
-**demo fallback** mode. Chromium was driven headless through Playwright with software
-rendering (SwiftShader) for WebGL and canvas painting.
+**Environment:** Linux sandbox, Python 3.11.2, Node.js 22.22.3, npm 10.9.8. Headless browser:
+Playwright 1.66.0 + Chromium 158.0.1, installed outside the repository under `/tmp`.
 
 ---
 
-## 1. Backend
+## 1. Backend verification
 
-| # | Check | Command / endpoint | Result |
-|---|---|---|---|
-| B1 | All eight backend modules import | `import backend.{config,security,state,documents,rag,logging_setup,main}` | pass |
-| B2 | Requirements install cleanly from scratch | `pip install -r requirements.txt` | pass (versions in §6) |
-| B3 | Server starts, model loads, index restored | `python run.py` | pass — `DocuLens ready \| pipeline=demo`, `Loaded persisted index with 7 chunks` |
-| B4 | Liveness | `GET /api/health` | `200 {"ok":true,"status":"ready","mode":"demo","document":true}` |
-| B5 | Session snapshot | `GET /check-session` | `200`, `ready:true`, document meta, `capabilities`, `history` |
-| B6 | SPA served at root | `GET /` | `200 text/html`, 1 083 bytes (index with hashed asset links) |
-| B7 | Deep link (hash route refresh) | `GET /workspace` | `200` — SPA fallback, no 404 |
-| B8 | Real PDF bytes for the viewer | `GET /api/document` | `200 application/pdf`, 42 738 bytes, `PDF document, version 1.7, 5 pages` |
-| B9 | Document removed after reset | `POST /reset-session` → `GET /api/document` | `200` → `404` (correct: no index, no file) |
-| B10 | Wrong extension rejected | `POST /upload-pdf` with `bad.txt` | `400 {"success":false,"error":"Only .pdf files are supported."}` |
-| B11 | Fake PDF rejected by magic bytes | `POST /upload-pdf` with `GIF89a…` named `.pdf` | `400 "That file is not a valid PDF (missing %PDF- header)."` |
-| B12 | Ask before upload | `POST /ask` | `409 "Please upload a PDF first."` |
-| B13 | Missing form field | `POST /ask` with empty body | `422` validation error (FastAPI) |
-| B14 | Upload real sample | `POST /upload-pdf` (sample PDF) | `200`, `chunks:7`, `pages:5`, `parser:"pymupdf-text"`, `visual_pages:[1,2,3,4,5]`, `upload_seconds:1.4` |
-| B15 | Answer with no key | `POST /ask -F question="What is the revenue of Offshore Wind in 2024?"` | `200`, `mode:"demo"`, `chunks:6`, `elapsed:0.04`, one warning naming `GROQ_API_KEY`; the result quotes the real table row `438.2 / +13.4% / 34.1%` and states that no answer was generated |
-| B16 | Secrets not logged | inspected `run.py` stdout during B7–B15 | no key values printed; only presence/absence warnings |
-| B17 | No secrets in the bundle | `grep` of `frontend/dist` for `AIza`, `gsk_`, `llx-` | no matches |
-| B18 | Safe temp handling | upload path in logs | file written to `data/tmp` inside the data dir, not `temp_<name>` in the CWD |
-
-## 2. Pipeline assertion suite
-
-`python tests/test_pipeline.py` — **29 passed, 0 failed** (≈15 s, no network, temp `DATA_DIR`,
-`DOCULENS_DEMO_MODE=true`).
-
-| Group | Checks | Evidence |
+| Check | Command | Result |
 |---|---|---|
-| Imports & config | modules, capability detection, demo mode | `mode=demo`, vision/LLM reported as unconfigured |
-| Upload security | extension, magic bytes, empty file, oversize, sanitised filename | traversal names reduced to a safe basename |
-| Ingestion | text extraction, `--- PAGE n ---` markers, page attribution | 5 pages, page markers present |
-| Visual detection | image + drawing detection per page | `get_images` 0, `get_drawings` 5/9/20/21/6 → all 5 pages flagged visual |
-| Chunking | `RecursiveCharacterTextSplitter(1200, 400)` | 7 chunks, max chunk 1 178 chars, overlap honoured |
-| Indexing | FAISS + BM25 built from the same docs | 7 vectors, 7 BM25 docs |
-| Hybrid retrieval | ensemble weights 0.5/0.5, `k=6` | table query returns the revenue table (`438.2`); diagram query returns "Fleet Reliability" |
-| Answer path | demo fallback is grounded, not invented | quoted passages only + explicit "No answer was generated" notice |
-| Persistence | FAISS save → reload → query | "reload from disk — loaded"; "retrieval works after reload" |
-| Session | capabilities + bounded history | `mode=demo`, `history maxlen=24` |
+| Feature, runtime-flow, and hardening regressions | `.venv/bin/python -m pytest -q tests/test_features.py tests/test_runtime_flows.py tests/test_hardening.py` | **35 passed**, 1 LangChain Community deprecation warning |
+| Offline pipeline assertions | `.venv/bin/python tests/test_pipeline.py` | **32 passed, 0 failed** |
+| Patch whitespace | `git diff --check` | pass |
 
-## 3. Frontend build
+The feature tests cover source-ID validation and page-exact quotation evidence, statement-level
+marking of uncited answer text, visual-source labelling, extraction quote validation,
+page-attributed PDF text comparison, scanned/blank-page limitations, the comparison upload-body
+cap, citation serialization on `/ask`, and API checks that comparison leaves the primary PDF
+unchanged. Hardening tests cover request limits, auth/origin checks, filesystem safety, persistence
+and configuration; runtime-flow tests cover operation serialization and conversation state.
 
-| # | Check | Result |
+The offline pipeline processes the five-page sample, checks hybrid FAISS/BM25 retrieval and
+explicit demo-answer labelling, and saves/reloads the native FAISS + JSON/checksum persistence
+format. Embeddings are deterministic test fixtures.
+
+## 2. Frontend verification
+
+| Check | Command (run from `frontend/`) | Result |
 |---|---|---|
-| F1 | `npx tsc -b --noEmit` | clean (0 errors) |
-| F2 | `npx vite build` | pass, 16–20 s; largest chunk `three` 1 120 kB (312 kB gzip), PDF.js split separately |
-| F3 | Production assets referenced with hashed names and served by FastAPI | pass — root HTML links `/assets/index-*.js` + `/assets/index-*.css`; all requests `200` |
-| F4 | Fonts self-hosted | 4 woff2 files under `public/fonts`, served locally, no Google Fonts request at runtime |
-| F5 | Dev proxy config present for split dev servers | `vite.config.ts` proxies `/upload-pdf`, `/ask`, `/check-session`, `/reset-session`, `/api` to `127.0.0.1:8000` |
+| TypeScript | `npm run typecheck` | pass |
+| Production bundle | `npm run build` | pass; Vite transformed **2,363 modules** and emitted the PDF worker, PDF.js, and Markdown chunks |
+| npm advisory scan | `npm audit` | **0 vulnerabilities** |
+| Renderer package | `npm ls pdfjs-dist --depth=0` | `pdfjs-dist@6.5.438` |
 
-## 4. Browser integration (Playwright)
+The generated `frontend/dist` directory is ignored by Git. The current preview serves that build
+from FastAPI on port 8000; its loopback API remains behind the temporary preview proxy.
 
-Captured by `tests/screenshots.py` (7 groups, one browser process each). Final run:
-**0 console errors, 0 page errors** across all 25 screenshots
-(`docs/screenshots/browser-report.json`).
+## 3. Desktop and mobile browser verification
 
-| # | Interaction | Result |
-|---|---|---|
-| P1 | Landing loads, 3D hero renders, no WebGL-context warnings | pass (`01`, `02`) |
-| P2 | Pipeline diagram stage selection | pass (`03`) |
-| P3 | Command palette ⌘K open/close | pass (`04`) |
-| P4 | Drag-and-drop / browse upload, validation, live progress | pass (`07`, `08`) — real XHR progress, no invented percentage |
-| P5 | Processing → indexed transition, toasts | pass (`08`, `09`) |
-| P6 | Ask a question, pending state, resolved answer, page chips | pass (`10`, `11`) |
-| P7 | Inspector tabs (Document / Context / Pipeline) | pass (`12`, `13`) |
-| P8 | In-document search with highlighted hits | pass (`14`) |
-| P9 | Focus reading mode toggle (`F`) | pass (`15`) |
-| P10 | Export transcript dialog (Markdown generated in-browser) | pass (`16`) |
-| P11 | Reset confirmation + cancel (keeps session) | pass (`17`) |
-| P12 | PDF.js canvas actually paints the uploaded file | pass — measured ink coverage on the rendered canvas; page 1 of the sample (title block + abstract) is visible in `11`, `24` |
-| P13 | Mobile tabs: Document / Assistant / Inspector | pass (`23`, `24`, `25`) |
-| P14 | No horizontal overflow or overlapping chrome at 375 px | pass after fixes recorded in `docs/CHANGES.md` — header collapses to logo + palette, toolbar drops the fit toggle, canvas is width-bound |
-| P15 | Reduced-motion path | pass — `prefers-reduced-motion` short-circuits the 3D hero and Framer Motion transitions |
-| P16 | Session survives a reload (document already indexed) | pass — `ensure_document()` sees `ready:true` and never re-uploads |
+Playwright exercised the live React UI with the FastAPI endpoints at **1440×960 desktop** and
+**390×844 mobile**. The sample document was uploaded and rendered from its real PDF bytes by
+PDF.js 6.5.438. The local server used `DOCULENS_DEMO_MODE=1`; provider keys were unset. For this
+smoke run only, a temporary out-of-tree server shim supplied deterministic test embeddings so
+that upload, retrieval, and persistence could run without downloading the production model. The
+backend routes and their validation/comparison/extraction logic were real; LLM, LlamaParse,
+Gemini vision, and MiniLM quality were not being simulated or evaluated. The UI correctly marked
+answers as offline/demo output.
 
-Responsive coverage: **1440 × 900**, **1366 × 768**, **768 × 1024**, **375 × 812** — all captured,
-no clipping, no overflow.
+Verified interactions:
 
-## 5. Not tested
+- The light paper theme is the default; dark mode remains available and the selected preference
+  persists in browser storage.
+- The landing page renders a real Northwind source excerpt linked to its extracted figure and
+  page number using HTML/CSS; the preview stays static and needs no WebGL runtime.
+- The first workspace view shows a layered PDF upload illustration and three interactive previews
+  for Ask, Extract, and Compare. The Ask card opens a PDF chooser; Extract and Compare cards route
+  to their focused upload stages. The animation respects `prefers-reduced-motion`.
+- The workspace header keeps Home, Ask, Extract, and Compare visible before and after upload. With
+  no PDF loaded, Extract and Compare remain active and open their upload-first routes; their command
+  palette actions are active too. The Ask smoke question retrieved the sample's €31.4/MWh passage on
+  page 2 and showed the missing-`GROQ_API_KEY` warning instead of claiming a generated answer.
+- Compare and Extract open dedicated `#compare` and `#extract` pages. With no primary PDF, each
+  starts with a focused upload step; after indexing, the route opens its full-page tool without
+  the workspace panels underneath.
+- Sample upload completes; PDF.js loads and paints the actual five-page PDF. Pairwise comparison
+  was exercised against a local test copy with one sentence added on page 2: the UI showed the
+  page-linked change and kept the primary document intact.
+- Extraction opens as a full-page workflow with editable fields, browser-local templates, and
+  CSV review controls. Offline extraction returned **39 candidate rows** from the sample; the browser
+  downloaded `doculens-sample-northwind-report-extraction.csv` with the expected evidence columns.
+- The new upload showcase and dedicated Extract/Compare upload steps rendered at 390×844 with no
+  horizontal overflow. Normal-motion QA observed the upload card move and react to drag-enter;
+  reduced-motion QA confirmed the card remained still. The workspace remains accessible from Home,
+  and a workflow opened from the workspace returns there with its Back control.
+- The port-8000 preview proxy rewrites an HTTPS `.e2b.app` Origin only when it exactly matches
+  the incoming preview Host; an unrelated origin still receives HTTP 403 from the backend CSRF
+  check.
+- The latest desktop/mobile workflow run passed **12 assertions** with **zero page or console
+  errors**. Separate earlier UI checks cover cited answers, formula-safe exports, and modal focus
+  behavior for report export, replace-document, and reset confirmation.
 
-| Item | Why |
-|---|---|
-| LlamaParse extraction | no `LLAMA_CLOUD_API_KEY`; the PyMuPDF text path was exercised instead (the fallback is what produced the fixture) |
-| Gemini 2.5 Flash visual captions | no `GEMINI_API_KEY`; visual **detection** was verified, visual **description** was not |
-| Groq `openai/gpt-oss-20b` answer generation | no `GROQ_API_KEY`; the grounded demo-answer path was verified instead. The prompt, temperature (0.1) and history wiring are unchanged and unit-checked |
-| Any claim about answer *quality* from the LLM | cannot be assessed without credentials |
-| Windows execution | commands are documented for PowerShell and are cross-platform Python/npm, but were run on Linux only |
-| Multi-user / concurrent uploads | out of scope by design — the app is single-session; not claimed anywhere |
-| Large PDFs (100+ pages), OCR-only scans | sample is 5 pages; the virtualised viewer and the configurable page cap (`MAX_PDF_PAGES`, default 120) are implemented but not stress-tested |
-| Lighthouse / bundle metrics | not run; no performance scores are claimed |
+Current captures include `docs/screenshots/27-landing-desktop-after.png`,
+`docs/screenshots/28-landing-dark-after.png`, `docs/screenshots/29-landing-mobile-after.png`,
+`docs/screenshots/30-workspace-desktop-after.png`, `docs/screenshots/31-comparison-desktop-after.png`,
+`docs/screenshots/32-extraction-desktop-after.png`, `docs/screenshots/33-workspace-mobile-after.png`,
+`docs/screenshots/34-compare-upload-desktop.png`, `docs/screenshots/35-extraction-mobile.png`,
+and `docs/screenshots/36-workspace-upload-desktop.png`.
+The screenshots are UI evidence from the offline demo deployment and do not imply provider answer
+quality. The historical landing capture `docs/screenshots/01-landing-hero-1440.png` is the before
+image.
 
-## 6. Versions used
+## 4. Dependency advisory review
 
-fastapi 0.166.0 · uvicorn 0.56.0 · google-genai 3.9.0 · llama-parse 0.6.94 · pymupdf 2.2 ·
-faiss-cpu 1.16.1 · sentence-transformers 6.3.0 · langchain 1.5.3 · langchain-community 0.4.2 ·
-langchain-groq 1.2.1 · langchain-huggingface 1.3.0 · langchain-text-splitters 1.2.0 · torch
-2.15.0+cpu · React 19.1 · Vite 7.1 · Tailwind CSS 4 · three / @react-three/fiber / drei ·
-framer-motion · pdfjs-dist 5 · Playwright (Chromium headless).
+Before remediation, the installed `pdfjs-dist@5.6.205` was within the affected range of
+[GHSA-hq66-cqwq-w95j](https://github.com/advisories/GHSA-hq66-cqwq-w95j),
+`>=5.6.83, <6.2.108`. The described arbitrary-JavaScript-execution path requires PDF.js scripting
+to be enabled and no restrictive `script-src` Content Security Policy. DocuLens uses PDF.js core
+for canvas rendering and text extraction; its custom viewer does not enable PDF scripting or
+instantiate the viewer scripting manager. That makes the advisory's described path appear
+unreachable through this integration, although no CSP was found in the application and the
+installed package was still in the affected range.
+
+The dependency is now `pdfjs-dist@6.5.438`, above the first patched release `6.2.108`; `npm audit`
+reports zero vulnerabilities. PDF worker loading and actual sample rendering passed in the
+browser. This PDF.js release declares Node engine `>=22.13.0 || >=24`; Node 22.22.3 was tested.
+The previous README's Node 20 / Node 22.12 minimums are no longer compatible and were updated.
+Deployments using those older Node versions must upgrade before adopting this dependency update.
+
+## 5. Still unverified / known limitations
+
+- Provider-backed LlamaParse parsing, Gemini page vision, and Groq answer generation; no API
+  credentials were available or used.
+- Production MiniLM embeddings and provider/model quality. The browser smoke used deterministic
+  test vectors, not the production embedding model.
+- Native-device mobile browsers, assistive-technology testing, and a production deployment with
+  the FastAPI-served static bundle and deployment CSP.
+- OCR of scanned/image-only pages. The comparison flow is text-layer based and reports that OCR
+  is not run.
+- Image-only chart/diagram understanding without Gemini vision.

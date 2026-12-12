@@ -7,6 +7,7 @@ on Windows, macOS and Linux regardless of the current working directory.
 
 from __future__ import annotations
 
+import ipaddress
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -40,15 +41,29 @@ def _float(name: str, default: float) -> float:
         return default
 
 
+def is_loopback_host(host: str) -> bool:
+    value = host.strip().lower().strip("[]")
+    if value == "localhost":
+        return True
+    try:
+        address = ipaddress.ip_address(value)
+        mapped = address.ipv4_mapped if isinstance(address, ipaddress.IPv6Address) else None
+        return address.is_loopback or bool(mapped and mapped.is_loopback)
+    except ValueError:
+        return False
+
+
 @dataclass(frozen=True)
 class Settings:
     # --- API credentials -------------------------------------------------
-    gemini_api_key: str = field(default_factory=lambda: os.getenv("GEMINI_API_KEY", "").strip())
-    groq_api_key: str = field(default_factory=lambda: os.getenv("GROQ_API_KEY", "").strip())
-    llama_cloud_api_key: str = field(default_factory=lambda: os.getenv("LLAMA_CLOUD_API_KEY", "").strip())
+    gemini_api_key: str = field(default_factory=lambda: os.getenv("GEMINI_API_KEY", "").strip(), repr=False)
+    groq_api_key: str = field(default_factory=lambda: os.getenv("GROQ_API_KEY", "").strip(), repr=False)
+    llama_cloud_api_key: str = field(default_factory=lambda: os.getenv("LLAMA_CLOUD_API_KEY", "").strip(), repr=False)
+    api_token: str = field(default_factory=lambda: os.getenv("DOCULENS_API_TOKEN", "").strip(), repr=False)
 
     # --- Server ----------------------------------------------------------
-    host: str = field(default_factory=lambda: os.getenv("HOST", "0.0.0.0"))
+    # Local-only by default. Network exposure is an explicit deployment choice.
+    host: str = field(default_factory=lambda: os.getenv("HOST", "127.0.0.1"))
     port: int = field(default_factory=lambda: _int("PORT", 8000))
     cors_origins: list[str] = field(
         default_factory=lambda: [
@@ -112,6 +127,14 @@ class Settings:
         return self.data_dir / "document.json"
 
     @property
+    def comparison_pdf(self) -> Path:
+        return self.data_dir / "comparison.pdf"
+
+    @property
+    def comparison_meta(self) -> Path:
+        return self.data_dir / "comparison.json"
+
+    @property
     def frontend_dist(self) -> Path:
         return self.project_root / "frontend" / "dist"
 
@@ -128,13 +151,80 @@ class Settings:
         return bool(self.groq_api_key)
 
     @property
+    def loopback_only(self) -> bool:
+        return is_loopback_host(self.host)
+
+    def validate_server_exposure(self) -> None:
+        """Require a strong HTTP Basic password when binding beyond loopback."""
+        if self.api_token and len(self.api_token) < 32:
+            raise RuntimeError("DOCULENS_API_TOKEN must be at least 32 characters long.")
+        if not self.loopback_only and not self.api_token:
+            raise RuntimeError(
+                "Non-loopback binding requires DOCULENS_API_TOKEN (at least 32 characters). "
+                "For proxy-based deployment, bind DocuLens to loopback and enforce auth at the proxy."
+            )
+
+    @property
     def full_pipeline_available(self) -> bool:
         """True when every external service used by the original pipeline is keyed."""
         return self.has_vision_key and self.has_parse_key and self.has_answer_key
 
+    @property
+    def missing_pipeline_keys(self) -> list[str]:
+        missing: list[str] = []
+        if not self.has_parse_key:
+            missing.append("LLAMA_CLOUD_API_KEY")
+        if not self.has_vision_key:
+            missing.append("GEMINI_API_KEY")
+        if not self.has_answer_key:
+            missing.append("GROQ_API_KEY")
+        return missing
+
+    def require_full_pipeline(self) -> None:
+        """Raise a clear configuration error when strict mode lacks a provider key."""
+        missing = self.missing_pipeline_keys
+        if not self.demo_mode and missing:
+            raise PipelineConfigurationError(
+                "DOCULENS_DEMO_MODE=false requires all provider keys; missing: "
+                + ", ".join(missing)
+            )
+
     def ensure_dirs(self) -> None:
-        self.vectorstore_dir.parent.mkdir(parents=True, exist_ok=True)
-        self.temp_dir.mkdir(parents=True, exist_ok=True)
+        """Create and harden the application data tree before reading any data."""
+        directories = (self.data_dir, self.vectorstore_dir, self.temp_dir)
+        for path in directories:
+            path.mkdir(parents=True, exist_ok=True, mode=0o700)
+            if path.is_symlink() or not path.is_dir():
+                raise RuntimeError(f"Application data directory is not a real directory: {path}")
+            if os.name == "posix":
+                # Existing directories may have been created by an older version
+                # with permissive umask defaults. Tighten them before use.
+                path.chmod(0o700)
+
+        # Do not follow links out of DATA_DIR. Harden persisted user content left
+        # behind by older versions before it is loaded or served.
+        for path in (self.document_pdf, self.document_meta, self.comparison_pdf, self.comparison_meta):
+            if path.is_symlink():
+                raise RuntimeError(f"Refusing symlinked application data file: {path}")
+            if path.exists():
+                if not path.is_file():
+                    raise RuntimeError(f"Expected a regular application data file: {path}")
+                if os.name == "posix":
+                    path.chmod(0o600)
+
+        if self.vectorstore_dir.exists():
+            for path in self.vectorstore_dir.iterdir():
+                if path.is_symlink():
+                    raise RuntimeError(f"Refusing symlinked vectorstore entry: {path}")
+                if os.name == "posix":
+                    if path.is_dir():
+                        path.chmod(0o700)
+                    elif path.is_file():
+                        path.chmod(0o600)
+
+
+class PipelineConfigurationError(RuntimeError):
+    """A required provider key is missing while strict mode is enabled."""
 
 
 settings = Settings()

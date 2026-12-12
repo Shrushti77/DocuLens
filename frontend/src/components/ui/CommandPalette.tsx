@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { ArrowRight, CornerDownLeft, Search } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useDialogFocus } from '../../hooks/useDialogFocus'
 import { cn } from '../../lib/cn'
 import { Kbd } from './Button'
 
@@ -32,6 +33,7 @@ export function CommandPalette({ open, onClose, commands, placeholder }: Command
   const [cursor, setCursor] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
+  const dialogRef = useDialogFocus<HTMLDivElement>(open, onClose, false)
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -102,7 +104,9 @@ export function CommandPalette({ open, onClose, commands, placeholder }: Command
     <AnimatePresence>
       {open && (
         <div
-          className="fixed inset-0 z-[130] flex items-start justify-center px-4 pt-[12vh]"
+          ref={dialogRef}
+          tabIndex={-1}
+          className="fixed inset-0 z-[130] flex items-start justify-center px-4 pt-[12vh] outline-none"
           role="dialog"
           aria-modal="true"
           aria-label="Command palette"
@@ -112,7 +116,7 @@ export function CommandPalette({ open, onClose, commands, placeholder }: Command
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.15 }}
-            className="absolute inset-0 bg-ink-0/30 backdrop-blur-[3px]"
+            className="absolute inset-0 bg-overlay/65 backdrop-blur-[3px]"
             onClick={onClose}
           />
           <motion.div

@@ -1,8 +1,12 @@
-# DocuLens backend — runtime dependencies
-# Install:  python -m pip install -r requirements.txt
+# DocuLens backend — direct runtime dependency constraints.
+# Install the reproducible, hash-checked resolution from requirements.lock:
+#   python -m pip install -r requirements.lock
+# Regenerate it after changing these constraints with:
+#   pip-compile --quiet --allow-unsafe --generate-hashes --strip-extras \
+#     --output-file=requirements.lock requirements.txt
 #
-# NOTE: `langchain-text-splitters` is required — backend/documents.py imports
-# RecursiveCharacterTextSplitter from it and the original project omitted it.
+# NOTE: `langchain-text-splitters` is a direct dependency — backend/documents.py
+# imports RecursiveCharacterTextSplitter from it.
 
 # --- web server ------------------------------------------------------------
 fastapi>=0.115
