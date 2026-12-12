@@ -97,7 +97,7 @@ function Hero({
             <span className="text-signal-700">Keep the page.</span>
           </h1>
           <p className="mt-5 max-w-[43ch] text-[14px] leading-[1.75] text-ink-2 sm:text-[15px]">
-            Ask, extract, and compare — with every result tied back to the page it came from.
+            Ask questions with page-linked evidence, extract reviewable facts for CSV export, and compare two PDFs through page-attributed text changes.
           </p>
 
           {documentReady && doc && (
