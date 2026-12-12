@@ -4,193 +4,135 @@
   <img src="docs/screenshots/01-landing-hero-1440.png" alt="DocuLens landing page" width="100%">
 </p>
 
-<p align="center"><strong>Ask the PDF. Keep the page.</strong></p>
+<p align="center"><strong>Make every page searchable. Make every answer traceable.</strong></p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Python-3.11-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.11">
+  <a href="https://github.com/Shrushti77/DocuLens"><img src="https://img.shields.io/badge/Project-DocuLens-5b5bd6?style=for-the-badge" alt="DocuLens"></a>
+  <img src="https://img.shields.io/badge/Python-3.11%20tested-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.11">
   <img src="https://img.shields.io/badge/React-19-149ECA?style=for-the-badge&logo=react&logoColor=white" alt="React 19">
   <img src="https://img.shields.io/badge/FastAPI-Backend-009688?style=for-the-badge&logo=fastapi&logoColor=white" alt="FastAPI">
-  <img src="https://img.shields.io/badge/RAG-Multimodal-5b5bd6?style=for-the-badge" alt="Multimodal RAG">
 </p>
 
-DocuLens is a multimodal PDF research workspace built around three focused workflows: **Ask**, **Extract**, and **Compare**. It combines document parsing, optional page-level visual analysis, hybrid retrieval, and page-linked evidence so users can inspect where information came from instead of relying on an answer alone.
+DocuLens is a multimodal PDF intelligence workspace for asking grounded questions about a document—not just its extracted text, but also its tables, charts, and diagrams. It combines document parsing, optional visual analysis, hybrid retrieval, and answer generation in one browser-based workflow.
 
-## See the current workspace
+> **Project scope:** DocuLens is currently designed as a single-document, single-process workspace. It is not a multi-tenant service.
+
+## See it in action
 
 <p align="center">
-  <img src="docs/screenshots/36-workspace-upload-desktop.png" alt="DocuLens workspace upload screen with Ask, Extract and Compare workflows" width="100%">
-  <br><sub>Choose a workflow from the upload stage.</sub>
+  <img src="docs/screenshots/26-workspace-full-pipeline.png" alt="DocuLens PDF workspace with question answering and page inspector" width="100%">
+  <br><sub>Read a PDF, ask a question, and inspect the retrieved evidence in context.</sub>
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/26-workspace-full-pipeline.png" alt="DocuLens document workspace" width="100%">
-  <br><sub>Read the PDF, inspect retrieved evidence, and work with page references.</sub>
+  <img src="docs/screenshots/36-workspace-upload-desktop.png" alt="Workspace upload page with Ask, Extract, and Compare workflow cards" width="100%">
+  <br><sub>Choose a workflow directly from the upload stage.</sub>
 </p>
 
-## Three ways to work
+| Explore | Inspect | Ask |
+|---|---|---|
+| <img src="docs/screenshots/09-workspace-ready-1440.png" alt="Workspace ready" width="100%"> | <img src="docs/screenshots/12-context-panel-1440.png" alt="Context inspector" width="100%"> | <img src="docs/screenshots/11-answer-1440.png" alt="Grounded answer" width="100%"> |
 
-### 1. Ask a document
-Ask questions about an indexed PDF. DocuLens combines semantic and keyword retrieval, then presents an answer with source references that can be opened in the PDF viewer. Groq-generated answers require a configured `GROQ_API_KEY`; without it, the app displays a clearly labelled extractive demo response.
+## What makes it interesting
 
-### 2. Extract facts
-Choose fields to look for, retrieve candidate passages, and review the resulting values alongside evidence quotes and page references. Rows can be edited before export to CSV. Without Groq, extraction uses a best-effort local text scan; results are candidates for review, not guaranteed exhaustive extraction.
+- **Beyond plain text:** LlamaParse extracts document text and tables; Gemini can optionally describe pages containing visual content.
+- **Hybrid retrieval:** MiniLM embeddings and FAISS semantic search work alongside BM25 keyword retrieval.
+- **Ask:** ask free-form questions and inspect retrieved passages with page citations; Groq-generated answers require `GROQ_API_KEY`.
+- **Extract:** select fields, review and edit candidate values with evidence quotes, then export approved rows as CSV. Without Groq, extraction falls back to a best-effort text scan.
+- **Compare:** compare a second PDF with the primary using searchable text and page references. Scanned/image-only text is not OCRed.
+- **Useful without every API key:** Demo-mode fallbacks are clearly labelled rather than presented as generated model output.
+- **A real PDF workspace:** PDF.js rendering, page navigation, zoom, search, focus mode, and responsive layouts.
 
-### 3. Compare PDFs
-Compare a second PDF against the indexed primary document and inspect text changes with page references and side-by-side navigation. Comparison uses the PDFs' text layers; it does not OCR scanned or image-only pages.
-
-## What powers it
-
-- **Document parsing:** LlamaParse extracts structured text and tables when configured. PyMuPDF provides a local selectable-text fallback.
-- **Visual analysis:** Gemini can analyse rendered pages containing charts, figures, and diagrams. This is page-level analysis, not per-figure cropping.
-- **Hybrid retrieval:** Sentence Transformer embeddings and FAISS semantic search are combined with BM25 keyword retrieval.
-- **Evidence-aware answers:** Retrieved sources are linked to page references; claim-level evidence is checked against retrieved material before it is presented.
-- **PDF workspace:** PDF.js rendering, page navigation, zoom, text search with highlights, and responsive document viewing.
-- **Research tools:** Structured extraction review, CSV export, PDF comparison, page bookmarks, private notes, and a Markdown research report.
-- **Transparent reduced-capability modes:** Missing provider keys are surfaced in the UI; fallback output is not labelled as generated model output.
-
-## Architecture
+## Under the hood
 
 ```mermaid
 flowchart TD
-    A[PDF upload] --> B[Request limits and PDF validation]
-    B --> C[LlamaParse structured extraction]
-    C -->|Unavailable or fails| D[PyMuPDF text fallback]
-    C --> E[Page text and tables]
-    D --> E
-    E --> F[Detect pages with visual content]
-    F --> G[Optional Gemini page analysis]
-    E --> H[Page-aware chunking]
+    A[PDF upload] --> B[Validation and safe temporary storage]
+    B --> C[LlamaParse text and table extraction]
+    C --> D[Optional Gemini page-level visual analysis]
+    D --> E[Chunking and MiniLM embeddings]
+    E --> F[FAISS semantic index]
+    E --> G[BM25 keyword index]
+    F --> H[Ensemble retrieval]
     G --> H
-    H --> I[MiniLM embeddings]
-    I --> J[FAISS semantic index]
-    H --> K[BM25 keyword index]
-    Q[User question] --> L[Hybrid retrieval]
-    J --> L
-    K --> L
-    L --> M[Groq answer generation]
-    L --> N[Labelled extractive fallback]
-    M --> O[Page-linked evidence]
-    N --> O
-    H --> P[Field-based extraction]
-    H --> R[Text-layer PDF comparison]
+    Q[User question + conversation context] --> H
+    H --> I[Groq answer generation]
+    I --> J[Answer with retrieved page evidence]
+    H --> K[Clearly labelled extractive demo fallback]
 ```
 
-## Technology
+### Technology
 
 | Layer | Tools |
 |---|---|
-| Frontend | React 19, TypeScript, Vite, Tailwind CSS 4, Zustand |
-| UI and document viewing | Framer Motion, PDF.js |
-| API | Python 3.11, FastAPI, Uvicorn |
-| PDF processing | LlamaParse, PyMuPDF |
-| Visual analysis | Gemini 2.5 Flash (optional) |
-| Retrieval | Sentence Transformers `all-MiniLM-L6-v2`, FAISS CPU, BM25, LangChain |
+| Frontend | React 19, TypeScript, Vite, Tailwind CSS, PDF.js, Framer Motion |
+| API and document processing | Python 3.11, FastAPI, Uvicorn, PyMuPDF |
+| Parsing and visual understanding | LlamaParse, Gemini 2.5 Flash |
+| Retrieval | Sentence Transformers (MiniLM), FAISS CPU, BM25, LangChain |
 | Answer generation | Groq — `openai/gpt-oss-20b` |
 
 ## Run locally
 
-**Verified development environment:** Python 3.11.2, Node.js 22.22.3, npm 10.9.8. Node.js 22.13 or newer is required by the current PDF.js dependency.
-
-### 1. Clone the repository
+**Prerequisites:** Python 3.11 (tested), Node.js 22.13+ (required by the current PDF.js renderer).
 
 ```bash
 git clone https://github.com/Shrushti77/DocuLens.git
 cd DocuLens
-```
 
-### 2. Create the Python environment
-
-```bash
 python -m venv .venv
-
-# Windows PowerShell
-.venv\Scripts\Activate.ps1
-
 # macOS / Linux
 source .venv/bin/activate
+# Windows PowerShell
+# .venv\Scripts\Activate.ps1
 
 python -m pip install -r requirements.lock
-```
-
-### 3. Configure provider credentials
-
-Copy `.env.example` to `.env` and add the keys for the providers you intend to use.
-
-```bash
-# Windows PowerShell
-Copy-Item .env.example .env
-
-# macOS / Linux
 cp .env.example .env
-```
 
-| Variable | Enables |
-|---|---|
-| `LLAMA_CLOUD_API_KEY` | Structured PDF parsing |
-| `GEMINI_API_KEY` | Page-level visual analysis |
-| `GROQ_API_KEY` | LLM-generated answers and enhanced extraction |
-
-Keep `.env` private. Never commit API keys.
-
-### 4. Install and build the frontend
-
-```bash
 npm --prefix frontend ci
 npm --prefix frontend run build
-```
 
-### 5. Start the application
-
-```bash
 python run.py
 ```
 
-Open the local address printed by Uvicorn. FastAPI serves the built frontend and API from the same process.
+Open the local URL printed by the server. Add provider credentials to `.env` to enable the corresponding hosted capabilities. Keep this file private; never commit API keys.
 
-## Reduced-capability behaviour
+### Capability modes
 
-DocuLens can run in demo mode without all provider credentials, but the affected workflows have limitations:
+DocuLens can run with reduced capabilities when provider credentials are unavailable:
 
-| Missing service | Behaviour |
+| Missing key | Behaviour |
 |---|---|
-| LlamaParse | PyMuPDF extracts selectable text; table structure may be lost. |
-| Gemini | Page-level visual descriptions are skipped. |
-| Groq | Ask displays retrieved passages instead of an LLM-generated answer; Extract uses a best-effort local text scan. |
+| `LLAMA_CLOUD_API_KEY` | PyMuPDF text extraction fallback |
+| `GEMINI_API_KEY` | Visual analysis is skipped |
+| `GROQ_API_KEY` | Ask returns retrieved passages instead of generated answers; Extract falls back to a best-effort text scan |
 
-PyMuPDF fallback does not perform OCR. Scanned/image-only PDFs need an OCR-capable parsing service for text extraction. PDF comparison is also text-layer based. The first semantic-indexing run may download the configured sentence-transformer model.
+The interface reports the active mode and warnings. A fallback answer should not be mistaken for a response generated by the hosted language model.
 
-## Tests and verification
+## Design and engineering notes
 
-The committed test report records verification on Linux with Python 3.11.2 and Node.js 22.22.3. The backend regression suites reported **35 passing feature/runtime/hardening tests** and **32 passing offline pipeline checks**. The frontend typecheck and production build passed, and `npm audit` reported zero vulnerabilities at the time of that run.
-
-The browser smoke tests exercised Ask, Extract, Compare, PDF rendering, page-linked changes, CSV export, and desktop/mobile layouts. For those offline tests, deterministic test-only embeddings were used; they do not measure production MiniLM embedding quality or provider-backed LlamaParse, Gemini, or Groq output quality.
-
-Run the checks from the repository root:
-
-```bash
-python -m pytest -q tests/test_features.py tests/test_runtime_flows.py tests/test_hardening.py
-python tests/test_pipeline.py
-npm --prefix frontend run typecheck
-npm --prefix frontend run build
-```
-
-See [docs/TEST-REPORT.md](docs/TEST-REPORT.md) for exact test scope, environment, and unverified areas.
-
-## Engineering and security notes
-
-- FastAPI handles upload validation, document processing, Q&A, extraction, comparison, session state, and static frontend delivery.
-- Upload and request limits, PDF signature/readability checks, filename sanitisation, private temporary storage, and cleanup are implemented.
-- Remote access is guarded; non-loopback binding requires a configured API token, and optional HTTP Basic authentication and origin checks protect requests.
-- The FAISS index is persisted with a JSON document store and checksum manifest rather than loading legacy pickle-based indexes.
-- Browser-local bookmarks, notes, and reusable extraction templates do not sync across browsers and are not encrypted.
-- The backend keeps one primary document and one shared session per running process. It is a single-user prototype, not a multi-tenant service.
+- FastAPI owns the API and serves the built React frontend from the same process.
+- Blocking ingestion and answer-generation work is moved off the async event loop.
+- Upload validation checks file signatures and PDF readability, enforces configured size/page limits, and cleans up temporary files.
+- The app persists the current document and FAISS index locally so a session can be restored after a reload or server restart.
+- The current session model is intentionally single-document and single-process; concurrent ingestion is guarded rather than silently interleaved.
 
 ## Repository guide
 
-- [Architecture](docs/ARCHITECTURE.md) — module boundaries, security, persistence, data flow, and design trade-offs.
-- [Change notes](docs/CHANGES.md) — implementation history and preserved behaviour.
-- [Test report](docs/TEST-REPORT.md) — executed checks and known gaps.
+- [Technical architecture](docs/ARCHITECTURE.md) — module boundaries, concurrency, persistence, security, retrieval and UI design.
+- [Change notes](docs/CHANGES.md)
+- [Test report](docs/TEST-REPORT.md)
+
+## Current limitations
+
+- One active document/session per running process; no multi-user isolation or account system.
+- Visual analysis is page-level, not per-figure cropping; PDF comparison is text-layer based and does not OCR scanned pages.
+- Answers are returned as a complete response; streaming generation is not implemented.
+- Full multimodal behaviour depends on the configured external provider keys.
+
+## A note on the build
+
+This project is an exploration of how parsing, visual understanding, retrieval, and interface design can come together as a practical research tool. The goal is not just to produce an answer, but to make it easier to inspect the document evidence behind that answer.
 
 ---
 
-<p align="center"><strong>DocuLens — every result should lead you back to its source.</strong></p>
+<p align="center"><strong>DocuLens — read deeper, retrieve smarter, stay grounded.</strong></p>
