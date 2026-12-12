@@ -1,49 +1,132 @@
 # DocuLens
 
-**Ask grounded questions about a PDF’s text, tables, charts, and diagrams.**
+<p align="center">
+  <img src="docs/screenshots/01-landing-hero-1440.png" alt="DocuLens landing page" width="100%">
+</p>
 
-![Python 3.11 tested](https://img.shields.io/badge/Python-3.11%20tested-3776AB?logo=python&logoColor=white) ![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688?logo=fastapi&logoColor=white) ![React 19](https://img.shields.io/badge/React-19-149ECA?logo=react&logoColor=white) ![FAISS + BM25](https://img.shields.io/badge/Retrieval-FAISS%20%2B%20BM25-6B5B95)
+<p align="center"><strong>Make every page searchable. Make every answer traceable.</strong></p>
 
-> The landing-page image is a historical capture. The workspace image was supplied for this README update.
+<p align="center">
+  <a href="https://github.com/Shrushti77/DocuLens"><img src="https://img.shields.io/badge/Project-DocuLens-5b5bd6?style=for-the-badge" alt="DocuLens"></a>
+  <img src="https://img.shields.io/badge/Python-3.11%20tested-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.11">
+  <img src="https://img.shields.io/badge/React-19-149ECA?style=for-the-badge&logo=react&logoColor=white" alt="React 19">
+  <img src="https://img.shields.io/badge/FastAPI-Backend-009688?style=for-the-badge&logo=fastapi&logoColor=white" alt="FastAPI">
+</p>
 
-<p align="center"><img src="docs/screenshots/01-landing-hero-1440.png" alt="Historical capture of the DocuLens landing page" width="1200"></p>
+DocuLens is a multimodal PDF intelligence workspace for asking grounded questions about a document—not just its extracted text, but also its tables, charts, and diagrams. It combines document parsing, optional visual analysis, hybrid retrieval, and answer generation in one browser-based workflow.
 
-DocuLens is a single-document PDF workspace. It combines extracted text with optional page-level visual descriptions and hybrid retrieval to return answers alongside source passages.
+> **Project scope:** DocuLens is currently designed as a single-document, single-process workspace. It is not a multi-tenant service.
 
-## Features
-- Validate and view PDFs in PDF.js, with page navigation, zoom, and text search.
-- Parse text and tables with LlamaParse; use PyMuPDF text extraction as a demo-mode fallback.
-- Optionally describe pages containing images or vector drawings with Gemini.
-- Retrieve passages using MiniLM embeddings, FAISS, and BM25.
-- Generate answers with Groq, show retrieved sources, or return a labelled extractive fallback.
-- Bound requests and persist the index using native FAISS and checksummed JSON.
+## See it in action
 
-<p align="center"><img src="docs/screenshots/26-workspace-full-pipeline.png" alt="Full-pipeline workspace capture showing a PDF, question, answer, and page inspector" width="1200"><br><sub>PDF viewer and full-pipeline question answering.</sub></p>
+<p align="center">
+  <img src="docs/screenshots/26-workspace-full-pipeline.png" alt="DocuLens PDF workspace with question answering and page inspector" width="100%">
+  <br><sub>Read a PDF, ask a question, and inspect the retrieved evidence in context.</sub>
+</p>
 
-## Technology
-- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS, PDF.js, Three.js
-- **Backend:** Python 3.11 (tested), FastAPI, Uvicorn, PyMuPDF
-- **AI:** LlamaParse, Gemini 2.5 Flash, Groq `openai/gpt-oss-20b`
-- **Retrieval:** LangChain, MiniLM, FAISS CPU, BM25
+| Explore | Inspect | Ask |
+|---|---|---|
+| <img src="docs/screenshots/09-workspace-ready-1440.png" alt="Workspace ready" width="100%"> | <img src="docs/screenshots/12-context-panel-1440.png" alt="Context inspector" width="100%"> | <img src="docs/screenshots/11-answer-1440.png" alt="Grounded answer" width="100%"> |
 
-## Workflow
+## What makes it interesting
+
+- **Beyond plain text:** LlamaParse extracts document text and tables; Gemini can optionally describe pages containing visual content.
+- **Hybrid retrieval:** MiniLM embeddings and FAISS semantic search work alongside BM25 keyword retrieval.
+- **Evidence-aware answers:** Retrieved passages are returned with page context so users can inspect where an answer came from.
+- **Useful without every API key:** Demo-mode fallbacks are clearly labelled rather than presented as generated model output.
+- **A real PDF workspace:** PDF.js rendering, page navigation, zoom, search, focus mode, and responsive layouts.
+- **Review and export:** Inspect extracted content and export reviewed extraction rows as CSV.
+
+## Under the hood
 
 ```mermaid
-flowchart LR
-  U[PDF] --> P[Parse + optional Gemini vision] --> C[Chunk + embed] --> I[FAISS + BM25] --> R[Retrieve passages] --> A[Groq / labelled fallback]
-  Q[Question] --> R
+flowchart TD
+    A[PDF upload] --> B[Validation and safe temporary storage]
+    B --> C[LlamaParse text and table extraction]
+    C --> D[Optional Gemini page-level visual analysis]
+    D --> E[Chunking and MiniLM embeddings]
+    E --> F[FAISS semantic index]
+    E --> G[BM25 keyword index]
+    F --> H[Ensemble retrieval]
+    G --> H
+    Q[User question + conversation context] --> H
+    H --> I[Groq answer generation]
+    I --> J[Answer with retrieved page evidence]
+    H --> K[Clearly labelled extractive demo fallback]
 ```
 
-## Local setup
-**Prerequisites:** Python 3.11 (tested) and Node.js 20.19+ or 22.12+.
+### Technology
+
+| Layer | Tools |
+|---|---|
+| Frontend | React 19, TypeScript, Vite, Tailwind CSS, PDF.js, Three.js |
+| API and document processing | Python 3.11, FastAPI, Uvicorn, PyMuPDF |
+| Parsing and visual understanding | LlamaParse, Gemini 2.5 Flash |
+| Retrieval | Sentence Transformers (MiniLM), FAISS CPU, BM25, LangChain |
+| Answer generation | Groq — `openai/gpt-oss-20b` |
+
+## Run locally
+
+**Prerequisites:** Python 3.11 (tested), Node.js 20.19+ or 22.12+.
+
 ```bash
-git clone https://github.com/Shrushti77/DocuLens.git && cd DocuLens
+git clone https://github.com/Shrushti77/DocuLens.git
+cd DocuLens
+
 python -m venv .venv
-# Activate: source .venv/bin/activate (PowerShell: .venv\Scripts\Activate.ps1)
-python -m pip install -r requirements.txt && cp .env.example .env
-# Add provider keys to .env for the full pipeline; demo mode can run without them.
-npm --prefix frontend ci && npm --prefix frontend run build
+# macOS / Linux
+source .venv/bin/activate
+# Windows PowerShell
+# .venv\Scripts\Activate.ps1
+
+python -m pip install -r requirements.txt
+cp .env.example .env
+
+npm --prefix frontend ci
+npm --prefix frontend run build
+
 python run.py
 ```
 
-**Further reading:** [Architecture](docs/ARCHITECTURE.md) · [Changes](docs/CHANGES.md) · [Test report](docs/TEST-REPORT.md)
+Open the local URL printed by the server. Add provider credentials to `.env` to enable the corresponding hosted capabilities. Keep this file private; never commit API keys.
+
+### Capability modes
+
+DocuLens can run with reduced capabilities when provider credentials are unavailable:
+
+| Missing key | Behaviour |
+|---|---|
+| `LLAMA_CLOUD_API_KEY` | PyMuPDF text extraction fallback |
+| `GEMINI_API_KEY` | Visual analysis is skipped |
+| `GROQ_API_KEY` | Labelled extractive answer fallback |
+
+The interface reports the active mode and warnings. A fallback answer should not be mistaken for a response generated by the hosted language model.
+
+## Design and engineering notes
+
+- FastAPI owns the API and serves the built React frontend from the same process.
+- Blocking ingestion and answer-generation work is moved off the async event loop.
+- Upload validation checks file signatures and PDF readability, enforces configured size/page limits, and cleans up temporary files.
+- The app persists the current document and FAISS index locally so a session can be restored after a reload or server restart.
+- The current session model is intentionally single-document and single-process; concurrent ingestion is guarded rather than silently interleaved.
+
+## Repository guide
+
+- [Technical architecture](docs/ARCHITECTURE.md) — module boundaries, concurrency, persistence, security, retrieval and UI design.
+- [Change notes](docs/CHANGES.md)
+- [Test report](docs/TEST-REPORT.md)
+
+## Current limitations
+
+- One active document/session per running process; no multi-user isolation or account system.
+- Visual analysis is page-level, not per-figure cropping.
+- Answers are returned as a complete response; streaming generation is not implemented.
+- Full multimodal behaviour depends on the configured external provider keys.
+
+## A note on the build
+
+This project is an exploration of how parsing, visual understanding, retrieval, and interface design can come together as a practical research tool. The goal is not just to produce an answer, but to make it easier to inspect the document evidence behind that answer.
+
+---
+
+<p align="center"><strong>DocuLens — read deeper, retrieve smarter, stay grounded.</strong></p>
