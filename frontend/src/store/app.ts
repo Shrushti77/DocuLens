@@ -1,13 +1,22 @@
 /**
  * Single source of truth for the DocuLens workspace.
  *
- * Mirrors the backend contract honestly: one document at a time, one shared
- * conversation, explicit pipeline mode (`full` vs `demo`).
+ * Mirrors the backend contract honestly: one indexed primary document, an
+ * optional separate comparison PDF, one shared conversation, and an explicit
+ * pipeline mode (`full` vs `demo`).
  */
 
 import { create } from 'zustand'
 import * as api from '../lib/api'
-import type { AskTurn, Capabilities, DocumentInfo, RetrievedChunk } from '../lib/types'
+import { clearDocumentAnnotations } from '../lib/documentAnnotations'
+import type {
+  AskTurn,
+  Capabilities,
+  ComparisonInfo,
+  DocumentInfo,
+  EvidenceCitation,
+  RetrievedChunk,
+} from '../lib/types'
 import { toast } from './toasts'
 
 export type AppStatus = 'booting' | 'idle' | 'uploading' | 'processing' | 'ready' | 'error'
@@ -22,6 +31,8 @@ export interface ChatMessage {
   mode?: 'llm' | 'demo'
   model?: string | null
   chunks?: RetrievedChunk[]
+  citations?: EvidenceCitation[]
+  evidenceStatus?: 'supported' | 'partial' | 'none'
   elapsed?: number
   warnings?: string[]
 }
@@ -31,6 +42,7 @@ interface AppStore {
   bootError: string | null
   capabilities: Capabilities | null
   document: DocumentInfo | null
+  comparison: ComparisonInfo | null
   messages: ChatMessage[]
   uploadProgress: number
   processingStage: string
@@ -38,6 +50,7 @@ interface AppStore {
   askPending: boolean
   askController: AbortController | null
   sourcePage: number | null
+  sourceQuote: string | null
   activeChunk: number | null
 
   init: () => Promise<void>
@@ -47,8 +60,10 @@ interface AppStore {
   retryLast: () => void
   cancelAsk: () => void
   setSourcePage: (page: number | null) => void
+  setSourceCitation: (page: number | null, quote: string | null) => void
   setActiveChunk: (index: number | null) => void
-  clearConversation: () => void
+  setComparison: (comparison: ComparisonInfo | null) => void
+  clearConversation: () => Promise<void>
 }
 
 let messageCounter = 0
@@ -95,6 +110,8 @@ function turnsToMessages(turns: AskTurn[]): ChatMessage[] {
       mode: turn.mode,
       model: turn.model,
       chunks: turn.chunks,
+      citations: turn.citations ?? [],
+      evidenceStatus: turn.evidence_status ?? 'none',
       elapsed: turn.elapsed,
       warnings: turn.warnings,
     })
@@ -107,6 +124,7 @@ export const useApp = create<AppStore>((set, get) => ({
   bootError: null,
   capabilities: null,
   document: null,
+  comparison: null,
   messages: [],
   uploadProgress: 0,
   processingStage: '',
@@ -114,6 +132,7 @@ export const useApp = create<AppStore>((set, get) => ({
   askPending: false,
   askController: null,
   sourcePage: null,
+  sourceQuote: null,
   activeChunk: null,
 
   init: async () => {
@@ -122,6 +141,7 @@ export const useApp = create<AppStore>((set, get) => ({
       set({
         capabilities: session.capabilities,
         document: session.document,
+        comparison: session.comparison ?? null,
         messages: turnsToMessages(session.history ?? []),
         status: session.ready ? 'ready' : 'idle',
         bootError: null,
@@ -136,6 +156,7 @@ export const useApp = create<AppStore>((set, get) => ({
   upload: async (file: File) => {
     const { status } = get()
     if (status === 'uploading' || status === 'processing') return
+    const previousDocument = get().document
 
     set({
       status: 'uploading',
@@ -144,8 +165,10 @@ export const useApp = create<AppStore>((set, get) => ({
       ingestLog: [],
       messages: [],
       document: null,
+      comparison: null,
       activeChunk: null,
       sourcePage: null,
+      sourceQuote: null,
     })
 
     const controller = new AbortController()
@@ -176,15 +199,20 @@ export const useApp = create<AppStore>((set, get) => ({
         controller.signal,
       )
       window.clearInterval(poll)
+      if (previousDocument && !clearDocumentAnnotations(previousDocument)) {
+        toast.warning('Local notes could not be cleared', 'Review browser storage before reusing this device.')
+      }
       set({
         status: 'ready',
         document: result.document ?? null,
+        comparison: null,
         capabilities: result.capabilities ?? get().capabilities,
         uploadProgress: 100,
         processingStage: '',
         messages: [],
         activeChunk: null,
         sourcePage: null,
+        sourceQuote: null,
       })
       if (result.document?.warnings?.length) {
         toast.warning(
@@ -207,22 +235,29 @@ export const useApp = create<AppStore>((set, get) => ({
 
   reset: async () => {
     get().askController?.abort()
+    const previousDocument = get().document
     try {
-      await api.resetSession()
+      const result = await api.resetSession()
+      if (!result.success) throw new Error(result.error ?? 'Reset failed.')
+      if (previousDocument && !clearDocumentAnnotations(previousDocument)) {
+        toast.warning('Local notes could not be cleared', 'Review browser storage before reusing this device.')
+      }
       set({
         status: 'idle',
         document: null,
+        comparison: null,
         messages: [],
         uploadProgress: 0,
         processingStage: '',
         askPending: false,
         sourcePage: null,
+        sourceQuote: null,
         activeChunk: null,
         bootError: null,
       })
       const session = await api.checkSession()
       set({ capabilities: session.capabilities })
-      toast.success('Workspace reset', 'The document, index and conversation were cleared.')
+      toast.success('Workspace reset', 'The document, index, conversation, and local page annotations were cleared.')
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Reset failed'
       toast.error('Reset failed', message)
@@ -269,11 +304,13 @@ export const useApp = create<AppStore>((set, get) => ({
         mode: res.mode,
         model: res.model ?? null,
         chunks: res.chunks,
+        citations: res.citations ?? [],
+        evidenceStatus: res.evidence_status ?? 'none',
         elapsed: res.elapsed,
         warnings: res.warnings,
       })
       const firstPage = res.chunks?.find((c) => c.page)?.page ?? null
-      if (firstPage) set({ sourcePage: firstPage })
+      if (firstPage) set({ sourcePage: firstPage, sourceQuote: null })
     } catch (error) {
       if (controller.signal.aborted) {
         updateAssistant({ pending: false, error: undefined, content: '' })
@@ -311,10 +348,26 @@ export const useApp = create<AppStore>((set, get) => ({
     get().askController?.abort()
   },
 
-  setSourcePage: (page) => set({ sourcePage: page }),
+  setSourcePage: (page) => set({ sourcePage: page, sourceQuote: null }),
+  setSourceCitation: (page, quote) => set({ sourcePage: page, sourceQuote: quote }),
   setActiveChunk: (index) => set({ activeChunk: index }),
-  clearConversation: () => {
-    set({ messages: [] })
-    toast.info('Conversation cleared', 'The document index is unchanged.')
+  setComparison: (comparison) => set({ comparison }),
+  clearConversation: async () => {
+    get().askController?.abort()
+    try {
+      await api.clearConversation()
+      set({
+        messages: [],
+        askPending: false,
+        askController: null,
+        sourcePage: null,
+        sourceQuote: null,
+        activeChunk: null,
+      })
+      toast.info('Conversation cleared', 'The document index is unchanged.')
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Conversation could not be cleared.'
+      toast.error('Could not clear conversation', message)
+    }
   },
 }))

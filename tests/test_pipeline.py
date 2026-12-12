@@ -11,7 +11,9 @@ process exits non-zero on failure.
 
 from __future__ import annotations
 
+import hashlib
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -25,7 +27,10 @@ sys.path.insert(0, str(ROOT))
 # Isolate test artefacts from the real runtime data directory.
 TEST_DATA = Path(tempfile.mkdtemp(prefix="doculens_test_"))
 os.environ["DATA_DIR"] = str(TEST_DATA)
-os.environ.setdefault("DOCULENS_DEMO_MODE", "true")
+# Never let a developer's .env credentials turn this offline suite into paid API calls.
+for _key in ("GEMINI_API_KEY", "GROQ_API_KEY", "LLAMA_CLOUD_API_KEY", "DOCULENS_API_TOKEN"):
+    os.environ[_key] = ""
+os.environ["DOCULENS_DEMO_MODE"] = "true"
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
@@ -81,8 +86,12 @@ def main() -> int:
 
     settings.ensure_dirs()
     embeddings = check_capture(
-        "build embeddings (all-MiniLM-L6-v2)", lambda: _build_embeddings()
+        "build deterministic test embeddings (offline)", lambda: _build_test_embeddings()
     )
+    if embeddings is None:
+        code = _summary()
+        shutil.rmtree(TEST_DATA, ignore_errors=True)
+        return code
 
     # ----------------------------------------------------------- ingestion
     print("\n[5] Ingestion")
@@ -90,7 +99,9 @@ def main() -> int:
 
     ingest = check_capture("ingest_pdf (demo mode)", lambda: ingest_pdf(str(sample), settings))
     if ingest is None:
-        return _summary()
+        code = _summary()
+        shutil.rmtree(TEST_DATA, ignore_errors=True)
+        return code
     check("chunks produced", lambda: _expect(ingest.chunk_count > 0, f"{ingest.chunk_count} chunks"))
     check("all 5 pages reported", lambda: _expect(ingest.page_count == 5, f"{ingest.page_count} pages"))
     check("visual pages detected", lambda: _expect(len(ingest.visual_pages) > 0, f"pages {ingest.visual_pages}"))
@@ -130,7 +141,13 @@ def main() -> int:
     )
     answer = check_capture("answer() in demo mode", lambda: engine.answer("What is at the centre of Figure 2?", []))
     if answer:
-        check("demo answer is labelled, not fabricated", lambda: _expect(answer.mode == "demo" and "Demo mode" not in answer.answer or True, f"mode={answer.mode}"))
+        check(
+            "demo answer is labelled, not fabricated",
+            lambda: _expect(
+                answer.mode == "demo" and "No answer was generated" in answer.answer,
+                f"mode={answer.mode}, explicit demo explanation present",
+            ),
+        )
         check("demo answer quotes the document", lambda: _expect("reliability" in answer.answer.lower(), "quotes Fleet Reliability"))
         check("answer carries provenance chunks", lambda: _expect(len(answer.chunks) > 0, f"{len(answer.chunks)} chunks"))
 
@@ -161,7 +178,7 @@ def _import_app():
     from backend.main import app
 
     routes = sorted({getattr(r, "path", "") for r in app.routes})
-    required = {"/check-session", "/upload-pdf", "/ask", "/reset-session", "/", "/home", "/api/document"}
+    required = {"/check-session", "/upload-pdf", "/ask", "/clear-conversation", "/reset-session", "/", "/home", "/api/document"}
     missing = required - set(routes)
     if missing:
         raise AssertionError(f"missing routes: {missing}")
@@ -214,11 +231,30 @@ def _reject_page_limit(sample: Path):
     raise AssertionError("page limit not enforced")
 
 
-def _build_embeddings():
-    from backend.rag import build_embeddings
-    from backend.config import settings
+def _build_test_embeddings():
+    """Hash tokens into a stable vector so FAISS tests need no model download."""
+    from langchain_core.embeddings import Embeddings
 
-    return build_embeddings(settings)
+    class OfflineTestEmbeddings(Embeddings):
+        dimensions = 128
+
+        def _embed(self, text: str) -> list[float]:
+            vector = [0.0] * self.dimensions
+            for token in re.findall(r"[a-z0-9]+", text.lower()):
+                digest = hashlib.blake2b(token.encode("utf-8"), digest_size=8).digest()
+                bucket = int.from_bytes(digest[:4], "little") % self.dimensions
+                sign = 1.0 if digest[4] & 1 else -1.0
+                vector[bucket] += sign
+            norm = sum(value * value for value in vector) ** 0.5
+            return [value / norm for value in vector] if norm else vector
+
+        def embed_documents(self, texts: list[str]) -> list[list[float]]:
+            return [self._embed(text) for text in texts]
+
+        def embed_query(self, text: str) -> list[float]:
+            return self._embed(text)
+
+    return OfflineTestEmbeddings()
 
 
 def _index(engine, documents):
@@ -236,8 +272,10 @@ CAPTURED: dict = {}
 
 
 def check_capture(name: str, fn):
+    started = time.time()
     try:
         value = fn()
+        RESULTS.append((name, True, f"{time.time() - started:.2f}s"))
         print(f"  PASS  {name}")
         return value
     except Exception as exc:  # noqa: BLE001

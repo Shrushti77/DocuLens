@@ -19,13 +19,13 @@ const BASE =
 
 const VARIANTS: Record<Variant, string> = {
   primary:
-    'bg-signal-600 text-white shadow-raise hover:bg-signal-700 border border-signal-700/30 ' +
-    'focus-visible:outline-signal-600',
+    'bg-action text-white shadow-raise hover:bg-action-hover border border-action/30 ' +
+    'focus-visible:outline-action',
   secondary:
     'bg-paper-0 text-ink-1 border border-rule-2 shadow-raise hover:bg-paper-2 hover:border-ink-4/50',
   ghost: 'text-ink-2 hover:bg-ink-0/[0.055] hover:text-ink-0',
   danger:
-    'bg-rose-soft text-rose-ink border border-rose-line hover:bg-[#fbe0e0] hover:text-[#8d2a2a]',
+    'bg-rose-soft text-rose-ink border border-rose-line hover:bg-rose-line/40 hover:text-rose-ink',
   ink: 'bg-ink-0 text-paper-0 border border-ink-0 hover:bg-ink-1',
 }
 

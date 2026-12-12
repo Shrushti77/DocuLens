@@ -28,6 +28,9 @@
   /* Rules & lines */
   --color-rule-1: #e3e0d8;
   --color-rule-2: #d3cfc4;
+  --color-overlay: #050914;
+  --color-action: #1c4fbf;
+  --color-action-hover: #163d95;
 
   /* Signal blue (primary action, focus, retrieval) */
   --color-signal-50: #eef3fe;
@@ -97,6 +100,48 @@
     70% { transform: scale(1.35); opacity: 0; }
     100% { opacity: 0; }
   }
+}
+
+/* Midnight Research theme — all surfaces remain semantic so PDF pages stay white while every
+   application surface, form control, modal and inspector follows the selected theme. */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --color-paper-0: #101727;
+  --color-paper-1: #0a0f1d;
+  --color-paper-2: #151e30;
+  --color-paper-3: #1d2940;
+  --color-ink-0: #f3f6ff;
+  --color-ink-1: #e1e8f4;
+  --color-ink-2: #aebbd0;
+  --color-ink-3: #8797b0;
+  --color-ink-4: #71819a;
+  --color-rule-1: #253149;
+  --color-rule-2: #35425a;
+  --color-action: #5149d9;
+  --color-action-hover: #6259ed;
+  --color-signal-50: #1b2341;
+  --color-signal-100: #252e56;
+  --color-signal-200: #3a4776;
+  --color-signal-400: #a7a5ff;
+  --color-signal-500: #8179ff;
+  --color-signal-600: #b7b5ff;
+  --color-signal-700: #d2d0ff;
+  --color-diagram-50: #122e32;
+  --color-diagram-100: #1b4247;
+  --color-diagram-500: #58d5c1;
+  --color-diagram-600: #8be8d7;
+  --color-amber-soft: #332a1b;
+  --color-amber-line: #66512c;
+  --color-amber-ink: #f2cf80;
+  --color-rose-soft: #38202a;
+  --color-rose-line: #714150;
+  --color-rose-ink: #ff9cad;
+  --color-violet-soft: #292343;
+  --color-violet-ink: #c4b8ff;
+  --shadow-raise: 0 1px 1px rgba(0, 0, 0, 0.2), 0 3px 10px -3px rgba(0, 0, 0, 0.32);
+  --shadow-lift: 0 4px 12px rgba(0, 0, 0, 0.22), 0 18px 42px -18px rgba(0, 0, 0, 0.52);
+  --shadow-float: 0 10px 20px -8px rgba(0, 0, 0, 0.36), 0 36px 80px -26px rgba(0, 0, 0, 0.7);
+  --shadow-inset: inset 0 1px 0 rgba(255, 255, 255, 0.055);
 }
 
 @layer base {
@@ -187,7 +232,7 @@
     text-wrap: pretty;
   }
 
-  /* Faint engineering grid, used behind hero and 3D canvases */
+  /* Quiet document grid, used in page previews and sample surfaces */
   .bg-blueprint {
     background-image:
       linear-gradient(to right, rgba(27, 34, 44, 0.05) 1px, transparent 1px),
@@ -198,6 +243,29 @@
   .bg-dots {
     background-image: radial-gradient(rgba(27, 34, 44, 0.13) 1px, transparent 1px);
     background-size: 18px 18px;
+  }
+
+  .landing-ambient {
+    background: linear-gradient(180deg, #f1f0eb 0%, #faf9f6 82%);
+  }
+
+  .evidence-stage {
+    background:
+      radial-gradient(ellipse at 76% 65%, rgba(217, 237, 107, 0.14), transparent 36%),
+      linear-gradient(138deg, #1a332c 0%, #12221f 58%, #17212a 100%);
+  }
+  .evidence-stage::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    opacity: 0.58;
+    background-image:
+      linear-gradient(to right, rgba(229, 239, 210, 0.055) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(229, 239, 210, 0.055) 1px, transparent 1px);
+    background-size: 34px 34px;
+    mask-image: linear-gradient(135deg, #000 0%, #000 45%, transparent 96%);
   }
 
   .skeleton {
@@ -231,6 +299,25 @@
   .no-select {
     user-select: none;
   }
+}
+
+:root[data-theme='dark'] .bg-blueprint {
+  background-image:
+    linear-gradient(to right, rgba(200, 211, 255, 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(200, 211, 255, 0.055) 1px, transparent 1px);
+}
+
+:root[data-theme='dark'] .bg-dots {
+  background-image: radial-gradient(rgba(200, 211, 255, 0.16) 1px, transparent 1px);
+}
+
+:root[data-theme='dark'] .landing-ambient {
+  background: linear-gradient(180deg, #111c2a 0%, #0a0f1d 82%);
+}
+
+:root[data-theme='dark'] .prose-doculens pre {
+  background: var(--color-paper-3);
+  color: var(--color-ink-1);
 }
 
 /* --------------------------------------------------------------------------
@@ -350,6 +437,22 @@
 .prose-doculens.compact {
   font-size: 13px;
   line-height: 1.55;
+}
+
+/* Keep inspector tabs useful at compact desktop widths without sacrificing mobile labels. */
+.doculens-inspector {
+  container-type: inline-size;
+}
+@container (max-width: 360px) {
+  .doculens-inspector-tab {
+    justify-content: center;
+    flex: 1 1 0%;
+    gap: 0;
+    padding-inline: 0.5rem;
+  }
+  .doculens-inspector-tab-label {
+    display: none;
+  }
 }
 
 /* Reduced motion: kill decorative motion everywhere, keep transitions short */

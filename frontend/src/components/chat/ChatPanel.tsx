@@ -5,6 +5,7 @@ import {
   CornerDownLeft,
   Eye,
   RefreshCw,
+  Quote,
   Sparkles,
   Square,
   Trash2,
@@ -34,13 +35,14 @@ function buildSuggestions(doc: DocumentInfo | null): string[] {
   if (!doc) return SUGGESTIONS_BY_DOC.default
   const out: string[] = []
   if (doc.visual_pages.length) {
-    out.push(`Describe what Figure 1 on page ${doc.visual_pages[0]} shows.`)
+    out.push(`Describe the visual elements indexed on page ${doc.visual_pages[0]}.`)
     if (doc.visual_pages[1]) {
-      out.push(`What sits at the centre of the diagram on page ${doc.visual_pages[1]}?`)
+      out.push(`What labels, values, or relationships are described on page ${doc.visual_pages[1]}?`)
     }
   }
   out.push('Summarise this document in five bullet points.')
-  out.push('List every table with its key numbers and column headers.')
+  out.push('List key figures or tables with their cited pages.')
+  out.push('What risks or limitations are explicitly mentioned?')
   return out.slice(0, 4)
 }
 
@@ -59,14 +61,24 @@ function EmptyState({
         <span className="flex h-7 w-7 items-center justify-center rounded-md border border-signal-200 bg-signal-50 text-signal-600">
           <Sparkles size={13} />
         </span>
-        <p className="text-[13.5px] font-semibold tracking-[-0.01em] text-ink-0">Research assistant</p>
+        <div>
+          <p className="text-[13.5px] font-semibold tracking-[-0.01em] text-ink-0">Ask this document</p>
+          <p className="mt-0.5 font-mono text-[9px] uppercase tracking-[0.1em] text-ink-4">Page-grounded research</p>
+        </div>
       </div>
-      <p className="mt-2 max-w-prose text-[12.5px] leading-relaxed text-ink-2">
-        Questions are answered from the hybrid index of this document — text, tables and the
-        visual descriptions of its charts and diagrams. Nothing outside the document is used.
+      <p className="mt-3 max-w-prose text-[12.5px] leading-relaxed text-ink-2">
+        Ask about prose, tables, charts, or diagrams. Answers use this document’s indexed evidence,
+        cite source IDs, and open the supporting page when you inspect a citation.
       </p>
+      {doc && (
+        <div className="mt-3 flex flex-wrap gap-1.5 font-mono text-[9px] uppercase tracking-[0.08em] text-ink-4">
+          <span className="rounded-full border border-rule-1 bg-paper-1 px-2 py-1">{doc.pages} pages</span>
+          <span className="rounded-full border border-rule-1 bg-paper-1 px-2 py-1">{doc.chunks} indexed passages</span>
+          <span className="rounded-full border border-rule-1 bg-paper-1 px-2 py-1">{doc.visual_pages.length} visual pages</span>
+        </div>
+      )}
 
-      <p className="mt-6 label-mono">Try one of these</p>
+      <p className="mt-6 label-mono">Start with a question</p>
       <div className="mt-2 space-y-1.5">
         {suggestions.map((s, i) => (
           <motion.button
@@ -127,14 +139,20 @@ function TypingDots() {
   )
 }
 
-export function ChatPanel({ document: doc }: { document: DocumentInfo | null }) {
+export function ChatPanel({
+  document: doc,
+  onNavigateToSource,
+}: {
+  document: DocumentInfo | null
+  onNavigateToSource?: (page: number, quote: string | null) => void
+}) {
   const messages = useApp((s) => s.messages)
   const ask = useApp((s) => s.ask)
   const askPending = useApp((s) => s.askPending)
   const cancelAsk = useApp((s) => s.cancelAsk)
   const retryLast = useApp((s) => s.retryLast)
   const clearConversation = useApp((s) => s.clearConversation)
-  const setSourcePage = useApp((s) => s.setSourcePage)
+  const setSourceCitation = useApp((s) => s.setSourceCitation)
   const sourcePage = useApp((s) => s.sourcePage)
   const capabilities = useApp((s) => s.capabilities)
 
@@ -144,6 +162,11 @@ export function ChatPanel({ document: doc }: { document: DocumentInfo | null }) 
   const pinnedToBottom = useRef(true)
 
   const suggestions = useMemo(() => buildSuggestions(doc), [doc])
+  const navigateToSource = (page: number | null, quote: string | null) => {
+    if (!page) return
+    if (onNavigateToSource) onNavigateToSource(page, quote)
+    else setSourceCitation(page, quote)
+  }
 
   // Auto-scroll only when the user is already at the bottom.
   useEffect(() => {
@@ -194,7 +217,7 @@ export function ChatPanel({ document: doc }: { document: DocumentInfo | null }) 
     <div className="flex h-full min-h-0 flex-col bg-paper-0">
       <header className="flex h-11 shrink-0 items-center gap-2 border-b border-rule-1 px-3">
         <Bot size={14} className="text-signal-600" />
-        <h2 className="text-[13px] font-semibold tracking-[-0.01em] text-ink-0">Research assistant</h2>
+        <h2 className="text-[13px] font-semibold tracking-[-0.01em] text-ink-0">Ask documents</h2>
         {demoMode && (
           <span className="ml-1 hidden sm:block">
             <Badge tone="amber">demo fallback</Badge>
@@ -252,7 +275,7 @@ export function ChatPanel({ document: doc }: { document: DocumentInfo | null }) 
                   className="group"
                 >
                   <div className="mb-1.5 flex items-center gap-2">
-                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-signal-600 text-white">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-action text-white">
                       <Sparkles size={10} />
                     </span>
                     <span className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-ink-4">
@@ -291,7 +314,58 @@ export function ChatPanel({ document: doc }: { document: DocumentInfo | null }) 
                       </div>
                     ) : (
                       <>
-                        <Markdown>{message.content}</Markdown>
+                        <Markdown
+                          onCitationClick={(sourceId) => {
+                            const citation = message.citations?.find((item) => item.source_id === sourceId)
+                            if (citation?.page) navigateToSource(citation.page, citation.quote)
+                          }}
+                        >
+                          {message.content}
+                        </Markdown>
+
+                        {message.evidenceStatus === 'partial' && (
+                          <div className="mt-3 rounded-md border border-amber-line bg-amber-soft px-2.5 py-2 text-[11px] leading-relaxed text-amber-ink">
+                            Cited claims link to source evidence. Text marked <strong>[Unverified]</strong> did not have a valid supporting citation.
+                          </div>
+                        )}
+                        {message.evidenceStatus === 'none' && message.chunks?.length ? (
+                          <div className="mt-3 rounded-md border border-amber-line bg-amber-soft px-2.5 py-2 text-[11px] leading-relaxed text-amber-ink">
+                            No valid claim-level citation was returned. Treat the answer as unverified and check the PDF pages below.
+                          </div>
+                        ) : null}
+
+                        {message.citations && message.citations.length > 0 && (
+                          <div className="mt-3 space-y-2 border-t border-rule-1 pt-2.5">
+                            <p className="flex items-center gap-1.5 font-mono text-[9px] uppercase tracking-[0.12em] text-ink-4">
+                              <Quote size={10} /> evidence linked to claims
+                            </p>
+                            {message.citations.map((citation, index) => (
+                              <button
+                                key={`${message.id}-${citation.source_id}-${index}`}
+                                type="button"
+                                onClick={() => {
+                                  navigateToSource(citation.page, citation.quote)
+                                }}
+                                className="block w-full rounded-md border border-rule-1 bg-paper-1 px-2.5 py-2 text-left transition-colors hover:border-signal-200 hover:bg-signal-50/40"
+                                title={citation.page ? `Open page ${citation.page}` : 'Source page unavailable'}
+                              >
+                                <span className="flex items-center gap-1.5 font-mono text-[9.5px] text-signal-700">
+                                  <span className="font-semibold">[{citation.source_id}]</span>
+                                  <span>{citation.page ? `page ${citation.page}` : 'page unavailable'}</span>
+                                  {citation.visual && <span className="text-amber-ink">· visual analysis, not a verbatim quote</span>}
+                                </span>
+                                {citation.claim && (
+                                  <span className="mt-1 block text-[10.5px] font-medium leading-snug text-ink-1">
+                                    {citation.claim}
+                                  </span>
+                                )}
+                                <span className="mt-1 block border-l-2 border-signal-200 pl-2 text-[10.5px] leading-relaxed text-ink-2">
+                                  {citation.quote ?? citation.excerpt}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
 
                         {message.warnings && message.warnings.length > 0 && (
                           <div className="mt-3 rounded-md border border-amber-line bg-amber-soft px-2.5 py-2">
@@ -315,7 +389,7 @@ export function ChatPanel({ document: doc }: { document: DocumentInfo | null }) 
                                   key={`${message.id}-${i}`}
                                   chunk={chunk}
                                   active={chunk.page != null && chunk.page === sourcePage}
-                                  onClick={() => chunk.page && setSourcePage(chunk.page)}
+                                  onClick={() => navigateToSource(chunk.page, null)}
                                 />
                               ))}
                             </div>
@@ -403,7 +477,7 @@ export function ChatPanel({ document: doc }: { document: DocumentInfo | null }) 
           </span>
           <span className="ml-auto flex items-center gap-1 font-mono uppercase tracking-[0.08em]">
             <CornerDownLeft size={9} />
-            {capabilities?.models.answer ?? 'grounded answers'}
+            {demoMode ? 'offline extract' : capabilities?.models.answer ?? 'grounded answers'}
           </span>
         </div>
       </div>

@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { X } from 'lucide-react'
 import { useEffect, type ReactNode } from 'react'
+import { useDialogFocus } from '../../hooks/useDialogFocus'
 import { cn } from '../../lib/cn'
 
 interface SheetProps {
@@ -21,30 +22,27 @@ const SIDE: Record<NonNullable<SheetProps['side']>, string> = {
 
 /** Responsive drawer used for mobile navigation and the source inspector. */
 export function Sheet({ open, onClose, side = 'right', title, subtitle, children, className }: SheetProps) {
+  const dialogRef = useDialogFocus<HTMLDivElement>(open, onClose)
+
   useEffect(() => {
     if (!open) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
     const previous = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     return () => {
-      window.removeEventListener('keydown', onKey)
       document.body.style.overflow = previous
     }
-  }, [open, onClose])
+  }, [open])
 
   return (
     <AnimatePresence>
       {open && (
-        <div className="fixed inset-0 z-[110]" role="dialog" aria-modal="true" aria-label={title}>
+        <div ref={dialogRef} tabIndex={-1} className="fixed inset-0 z-[110] outline-none" role="dialog" aria-modal="true" aria-label={title}>
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.18 }}
-            className="absolute inset-0 bg-ink-0/35 backdrop-blur-[2px]"
+            className="absolute inset-0 bg-overlay/65 backdrop-blur-[2px]"
             onClick={onClose}
           />
           <motion.div

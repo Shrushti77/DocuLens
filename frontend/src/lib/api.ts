@@ -6,7 +6,14 @@
  * nothing here fabricates a response.
  */
 
-import type { AskResponse, AskTurn, SessionResponse, UploadResponse } from './types'
+import type {
+  AskResponse,
+  AskTurn,
+  CompareResponse,
+  ExtractionResponse,
+  SessionResponse,
+  UploadResponse,
+} from './types'
 
 export class ApiError extends Error {
   status: number
@@ -100,6 +107,31 @@ export async function askQuestion(question: string, signal?: AbortSignal): Promi
   body.append('question', question)
   const res = await fetch('/ask', { method: 'POST', body, signal })
   return parse<AskResponse>(res)
+}
+
+export async function extractFields(
+  fields: string[],
+  signal?: AbortSignal,
+): Promise<ExtractionResponse> {
+  const res = await fetch('/extract', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fields }),
+    signal,
+  })
+  return parse<ExtractionResponse>(res)
+}
+
+export async function comparePdf(file: File, signal?: AbortSignal): Promise<CompareResponse> {
+  const body = new FormData()
+  body.append('file', file, file.name)
+  const res = await fetch('/compare-pdf', { method: 'POST', body, signal })
+  return parse<CompareResponse>(res)
+}
+
+export async function clearConversation(): Promise<{ success: boolean; error?: string }> {
+  const res = await fetch('/clear-conversation', { method: 'POST' })
+  return parse<{ success: boolean; error?: string }>(res)
 }
 
 export async function resetSession(): Promise<{ success: boolean; error?: string }> {

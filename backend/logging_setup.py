@@ -3,8 +3,16 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 import sys
+
+_SECRET_ENV_NAMES = (
+    "GEMINI_API_KEY",
+    "GROQ_API_KEY",
+    "LLAMA_CLOUD_API_KEY",
+    "DOCULENS_API_TOKEN",
+)
 
 _SECRET_PATTERNS = [
     re.compile(r"(gsk_[A-Za-z0-9]{6})[A-Za-z0-9_-]+"),
@@ -15,19 +23,47 @@ _SECRET_PATTERNS = [
 
 
 class SecretRedactingFilter(logging.Filter):
-    """Masks anything that looks like an API key before it reaches stdout."""
+    """Redact configured credentials and known key patterns in logs/tracebacks."""
+
+    @staticmethod
+    def _redact(text: str, secrets: tuple[str, ...]) -> str:
+        redacted = text
+        for secret in secrets:
+            redacted = redacted.replace(secret, "…REDACTED")
+        for pattern in _SECRET_PATTERNS:
+            redacted = pattern.sub(lambda match: match.group(1) + "…REDACTED", redacted)
+        return redacted
 
     def filter(self, record: logging.LogRecord) -> bool:  # noqa: A003
+        secrets = tuple(
+            sorted(
+                {
+                    value.strip()
+                    for name in _SECRET_ENV_NAMES
+                    if len(value := os.getenv(name, "").strip()) >= 8
+                },
+                key=len,
+                reverse=True,
+            )
+        )
         try:
             message = record.getMessage()
         except Exception:  # pragma: no cover - defensive
             return True
-        redacted = message
-        for pattern in _SECRET_PATTERNS:
-            redacted = pattern.sub(lambda m: m.group(1) + "…REDACTED", redacted)
+        redacted = self._redact(message, secrets)
         if redacted != message:
             record.msg = redacted
             record.args = ()
+
+        exception_text = record.exc_text
+        if record.exc_info:
+            # Formatter would append the traceback after filters ran. Materialize
+            # and sanitize it here so credentials in SDK exception messages cannot
+            # bypass the record-message redaction.
+            exception_text = logging.Formatter().formatException(record.exc_info)
+            record.exc_info = None
+        if exception_text:
+            record.exc_text = self._redact(exception_text, secrets)
         return True
 
 

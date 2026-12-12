@@ -6,8 +6,9 @@ This module preserves the original InsightLense pipeline:
 2. **Visuals** — PyMuPDF detects pages with images or vector drawings, renders
    the page, and Gemini 2.5 Flash describes it (spatial layout, chart values,
    diagram labels, arrows).
-3. **Combination** — per-page text + ``[VISUAL ANALYSIS OF PAGE n]`` blocks are
-   concatenated, then split with ``RecursiveCharacterTextSplitter(1200, 400)``.
+3. **Chunking** — per-page text and ``[VISUAL ANALYSIS OF PAGE n]`` blocks are
+   split separately with ``RecursiveCharacterTextSplitter(1200, 400)`` and retain
+   page/type metadata for evidence attribution.
 
 Two *documented* additions that do not alter the original behaviour when keys
 are present:
@@ -26,11 +27,15 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Iterable
 
-import fitz  # PyMuPDF
+try:  # PyMuPDF >= 1.24 exposes the `fitz` compatibility alias
+    import pymupdf as fitz
+except ImportError:  # pragma: no cover
+    import fitz  # type: ignore[no-redef]
+
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-from .config import Settings
+from .config import PipelineConfigurationError, Settings
 from .logging_setup import get_logger
 
 logger = get_logger("doculens.ingest")
@@ -115,9 +120,22 @@ def describe_image(client, image_bytes: bytes, settings: Settings) -> str:
     return (response.text or "").strip()
 
 
+def _vision_error_kind(exc: Exception) -> str:
+    detail = f"{type(exc).__name__} {exc}".lower()
+    if any(token in detail for token in ("429", "quota", "resource_exhausted", "rate limit")):
+        return "rate_limited"
+    if "timeout" in detail or "timed out" in detail:
+        return "timeout"
+    return "provider_error"
+
+
 def extract_markdown_pages(pdf_path: str, settings: Settings) -> tuple[list[str], str, list[str]]:
     """Return per-page Markdown, the parser used, and any warnings."""
     warnings: list[str] = []
+    if not settings.has_parse_key and not settings.demo_mode:
+        raise PipelineConfigurationError(
+            "LLAMA_CLOUD_API_KEY is required when DOCULENS_DEMO_MODE=false."
+        )
     if settings.has_parse_key:
         try:
             from llama_cloud import LlamaCloud
@@ -137,8 +155,16 @@ def extract_markdown_pages(pdf_path: str, settings: Settings) -> tuple[list[str]
                 ordered = sorted(raw_pages, key=lambda p: p.page_number)
                 pages = [(p.markdown or "") if p.success else "" for p in ordered]
                 return pages, "llamaparse", warnings
+            if not settings.demo_mode:
+                raise PipelineConfigurationError(
+                    "LlamaParse returned no pages and demo fallbacks are disabled."
+                )
             warnings.append("LlamaParse returned no pages; fell back to PyMuPDF text extraction.")
         except Exception as exc:  # noqa: BLE001 - surfaced to the client
+            if not settings.demo_mode:
+                raise PipelineConfigurationError(
+                    "LlamaParse failed and PyMuPDF fallback is disabled by strict mode."
+                ) from exc
             logger.warning("LlamaParse failed (%s). Falling back to PyMuPDF text.", exc)
             warnings.append("LlamaParse failed; fell back to PyMuPDF text extraction (tables may lose structure).")
     else:
@@ -160,6 +186,7 @@ def count_pages(pdf_path: str) -> int:
 
 def ingest_pdf(pdf_path: str, settings: Settings, progress: ProgressFn | None = None) -> IngestResult:
     """Run the full multimodal ingestion pipeline for one PDF."""
+    settings.require_full_pipeline()
     progress = progress or _noop
     started = time.time()
     warnings: list[str] = []
@@ -175,7 +202,7 @@ def ingest_pdf(pdf_path: str, settings: Settings, progress: ProgressFn | None = 
 
     page_reports: list[dict] = []
     visual_pages: list[int] = []
-    full_combined_text = ""
+    page_sources: list[tuple[int, str, str]] = []
 
     with fitz.open(pdf_path) as doc:
         total = doc.page_count
@@ -195,17 +222,20 @@ def ingest_pdf(pdf_path: str, settings: Settings, progress: ProgressFn | None = 
             if has_visuals:
                 visual_pages.append(page_num)
                 progress({"stage": "vision", "page": page_num, "total_pages": total})
-                if vision is not None:
+                if vision is None:
+                    report.error = "not_configured"
+                else:
                     try:
                         if settings.vision_delay_seconds > 0:
                             time.sleep(settings.vision_delay_seconds)
                         pix = page.get_pixmap(matrix=fitz.Matrix(2, 2))
                         caption = describe_image(vision, pix.tobytes("png"), settings)
-                        lowered = caption.lower()
-                        if "429" in caption or "quota" in lowered or "resource_exhausted" in lowered:
-                            logger.warning("Vision rate limit hit on page %s — skipping.", page_num)
+                        if not caption:
+                            report.error = "empty_response"
+                            warnings.append(f"Gemini returned no visual description for page {page_num}.")
+                        elif any(token in caption.lower() for token in ("429", "quota", "resource_exhausted")):
                             report.error = "rate_limited"
-                            warnings.append(f"Vision rate limit on page {page_num}; that page has no visual description.")
+                            warnings.append(f"Gemini rate limit on page {page_num}; its visual description is unavailable.")
                             caption = ""
                         else:
                             caption = (
@@ -213,12 +243,17 @@ def ingest_pdf(pdf_path: str, settings: Settings, progress: ProgressFn | None = 
                             )
                             report.caption = caption
                     except Exception as exc:  # noqa: BLE001
-                        logger.warning("Visual analysis failed on page %s: %s", page_num, exc)
-                        report.error = "vision_failed"
+                        error_kind = _vision_error_kind(exc)
+                        logger.warning("Gemini visual analysis failed on page %s (%s).", page_num, error_kind)
+                        report.error = error_kind
+                        warnings.append(
+                            f"Gemini {error_kind.replace('_', ' ')} on page {page_num}; "
+                            "its visual description is unavailable."
+                        )
                         caption = ""
 
             text_content = markdown_pages[index] if index < len(markdown_pages) else ""
-            full_combined_text += f"--- PAGE {page_num} ---\n{text_content}\n{caption}\n\n"
+            page_sources.append((page_num, text_content, caption))
             page_reports.append(
                 {
                     "page": report.page,
@@ -237,23 +272,40 @@ def ingest_pdf(pdf_path: str, settings: Settings, progress: ProgressFn | None = 
         chunk_size=settings.chunk_size,
         chunk_overlap=settings.chunk_overlap,
     )
-    chunks = splitter.split_text(full_combined_text)
-    documents = [
-        Document(
-            page_content=chunk,
-            metadata={"source": pdf_path, "chunk_index": i},
-        )
-        for i, chunk in enumerate(chunks)
-    ]
+    documents: list[Document] = []
+    for page_num, text_content, caption in page_sources:
+        # Keep chunks page-bounded. Besides making citations trustworthy, the
+        # page metadata survives index persistence and avoids guessing a page
+        # from whichever marker happens to fall inside a chunk.
+        page_blocks = [
+            (f"--- PAGE {page_num} ---\n{text_content.strip()}", False),
+        ]
+        if caption.strip():
+            page_blocks.append((f"--- PAGE {page_num} ---\n{caption.strip()}", True))
+        for block, visual in page_blocks:
+            if not block.split("\n", 1)[-1].strip():
+                continue
+            for chunk in splitter.split_text(block):
+                documents.append(
+                    Document(
+                        page_content=chunk,
+                        metadata={
+                            "source": pdf_path,
+                            "chunk_index": len(documents),
+                            "page": page_num,
+                            "visual": visual,
+                        },
+                    )
+                )
 
     duration = time.time() - started
     logger.info(
         "Ingested %s pages -> %s chunks in %.1fs (parser=%s, visual_pages=%s)",
-        len(page_reports), len(chunks), duration, parser_used, visual_pages,
+        len(page_reports), len(documents), duration, parser_used, visual_pages,
     )
     return IngestResult(
         documents=documents,
-        chunk_count=len(chunks),
+        chunk_count=len(documents),
         page_count=len(page_reports),
         visual_pages=visual_pages,
         warnings=warnings,
